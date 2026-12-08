@@ -48,7 +48,7 @@
                   :engines="engines"
                   :visible="showEngineDropdown"
                   @select="selectEngine"
-                  @manage="manageEngines"
+                  @manage="openEngineDialog"
                 />
               </div>
             </div>
@@ -335,6 +335,51 @@
       </div>
     </Transition>
   </Teleport>
+
+  <!-- 搜索引擎管理弹窗：与 PC 端搜索栏同一套结构与样式（全局 .engine-dialog-* 类） -->
+  <Teleport to="body">
+    <div
+      v-if="showEngineDialog"
+      id="search-engines-dialog"
+      class="engine-dialog-overlay"
+      @click.self="closeEngineDialog"
+    >
+      <div
+        ref="engineDialogRef"
+        class="engine-dialog-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="global-search-engines-dialog-title"
+        @keydown="handleEngineDialogKeydown"
+      >
+        <button ref="engineDialogCloseRef" type="button" class="engine-dialog-close" aria-label="关闭搜索引擎设置" @click="closeEngineDialog">&times;</button>
+        <h2 id="global-search-engines-dialog-title" class="engine-dialog-title">搜索引擎设置</h2>
+        <div class="engine-dialog-body">
+          <div v-for="cat in engineCategories" :key="cat.key" class="engine-dialog-category">
+            <h3 class="engine-dialog-category-title">{{ cat.label }}</h3>
+            <div class="engine-dialog-grid">
+              <label
+                v-for="engine in cat.engines"
+                :key="engine.id"
+                class="engine-dialog-item"
+                :class="{ selected: enabledEngineIds.has(engine.id) }"
+              >
+                <input
+                  type="checkbox"
+                  :checked="enabledEngineIds.has(engine.id)"
+                  @change="toggleEngine(engine)"
+                >
+                <div class="engine-dialog-item-content">
+                  <img :src="engine.icon || '/images/placeholder-icon.svg'" :alt="engine.label || engine.name" class="engine-dialog-item-icon">
+                  <span class="engine-dialog-item-name">{{ engine.label || engine.name }}</span>
+                </div>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -372,20 +417,119 @@ const {
 
 // ── 网页搜索：引擎切换 + 跳转 ──────────────────────────────────
 const searchEngineStore = useSearchEnginesStore()
-const engines = computed(() => searchEngineStore.engines)
+const authStore = useAuthStore()
+
+/**
+ * 下拉里展示的引擎 = 后台勾选为「默认」的引擎（is_default=1）。
+ *
+ * 与 PC 端搜索栏完全一致（`pages/index.vue` 传的是
+ * `searchEngineStore.defaultEngines.length > 0 ? defaultEngines : engines`）：
+ * 引擎的取舍由后台「搜索引擎设置」控制，前端不自行决定展示哪些。
+ */
+const engines = computed(() => (
+  searchEngineStore.defaultEngines.length > 0
+    ? searchEngineStore.defaultEngines
+    : searchEngineStore.engines
+))
+/** 全量引擎（管理弹窗里按分类列出） */
+const allEngines = computed(() => searchEngineStore.engines)
 const currentEngine = computed(() => searchEngineStore.currentEngine)
 const showEngineDropdown = ref(false)
+
+// ── 搜索引擎管理弹窗（与 PC 端 SearchBar 同一套交互与样式）──────
+const showEngineDialog = ref(false)
+const engineDialogRef = ref<HTMLElement | null>(null)
+const engineDialogCloseRef = ref<HTMLButtonElement | null>(null)
+const enabledEngineIds = ref(new Set<number>())
+
+const engineCategories = computed(() => {
+  const cats: Record<string, { key: string; label: string; engines: any[] }> = {
+    SEARCH: { key: 'SEARCH', label: '通用搜索', engines: [] },
+    AI: { key: 'AI', label: 'AI 搜索', engines: [] },
+    SOCIAL: { key: 'SOCIAL', label: '社交媒体', engines: [] },
+  }
+  for (const e of allEngines.value) {
+    const cat = e.category || 'SEARCH'
+    if (cats[cat]) cats[cat].engines.push(e)
+  }
+  return Object.values(cats).filter(c => c.engines.length > 0)
+})
+
+watch(allEngines, (list) => {
+  enabledEngineIds.value = new Set(
+    list.filter(e => (e as any).is_default === 1 || (e as any).is_default === true).map(e => e.id)
+  )
+}, { immediate: true })
 
 function selectEngine(engine: any) {
   searchEngineStore.setCurrentEngine(engine.id)
   showEngineDropdown.value = false
 }
 
-// 「管理」按钮：与 PC 端搜索栏一致，关闭搜索面板后跳转搜索引擎管理页
-function manageEngines() {
+/** 「管理」按钮：打开前端弹窗（不再跳后台）——与 PC 端搜索栏一致 */
+async function openEngineDialog() {
   showEngineDropdown.value = false
-  close()
-  navigateTo('/admin/search-engines')
+  showEngineDialog.value = true
+  await nextTick()
+  engineDialogCloseRef.value?.focus({ preventScroll: true })
+}
+
+async function closeEngineDialog() {
+  showEngineDialog.value = false
+  void searchEngineStore.fetchEngines()
+  await nextTick()
+}
+
+function handleEngineDialogKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    void closeEngineDialog()
+    return
+  }
+  if (event.key !== 'Tab') return
+
+  const dialog = engineDialogRef.value
+  if (!dialog) return
+  const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+  )).filter(el => el.getAttribute('aria-hidden') !== 'true')
+  if (focusable.length === 0) {
+    event.preventDefault()
+    return
+  }
+  const first = focusable[0]!
+  const last = focusable[focusable.length - 1]!
+  const active = document.activeElement
+  if (event.shiftKey && (active === first || !dialog.contains(active))) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+/** 勾选引擎 → 写回后台的 is_default（仅管理员可改，与 PC 端同一守卫） */
+function toggleEngine(engine: any) {
+  if (!authStore.isAdmin) {
+    alert('仅管理员可修改搜索引擎默认状态')
+    return
+  }
+  if (enabledEngineIds.value.has(engine.id)) enabledEngineIds.value.delete(engine.id)
+  else enabledEngineIds.value.add(engine.id)
+  enabledEngineIds.value = new Set(enabledEngineIds.value)
+  $fetch(`/api/admin/search-engines/${engine.id}`, {
+    method: 'PUT',
+    body: { is_default: enabledEngineIds.value.has(engine.id) ? 1 : 0 }
+  }).then(() => {
+    void searchEngineStore.fetchEngines()
+  }).catch(() => {
+    if (enabledEngineIds.value.has(engine.id)) enabledEngineIds.value.delete(engine.id)
+    else enabledEngineIds.value.add(engine.id)
+    enabledEngineIds.value = new Set(enabledEngineIds.value)
+    alert('操作失败，请稍后重试')
+  })
 }
 
 function searchWeb() {
@@ -643,6 +787,13 @@ watch(isOpen, async (openNow) => {
       document.querySelector<HTMLElement>('.gs-mobile-launcher')?.focus()
     }
   }
+})
+
+// 搜索引擎管理弹窗打开时同样隐藏悬浮件（弹窗 z-index 100005，低于悬浮件的 10004 之上层级）
+watch(showEngineDialog, (openNow) => {
+  if (!import.meta.client) return
+  if (openNow) showModal('global-search-engines')
+  else hideModal('global-search-engines')
 })
 
 onMounted(() => {
