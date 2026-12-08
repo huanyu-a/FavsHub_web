@@ -1,4 +1,6 @@
-**最后更新：2026-11-27（第 44 次修订：1.0.122 前端七项反馈修复 —— ①侧边栏子分类真正可见（根因是全局扁平列表样式把树节点 li 压成 display:flex/overflow:hidden，子 ul 变 display:none；组件 scoped 显式声明 block/height:auto/overflow:visible）；②展开态 key 实际被写成占位符字面量导致旧数据一直生效，改用真实 key `favshub-sidebar-collapsed` 并清理全部遗留 key；③移动端首页横向溢出（`<main>` 作为 flex item 的 `min-width:auto` 被内容撑到 1200px，显式 `min-width:0`）；④弹窗层级改由 `useModalState` 响应式状态驱动（不再依赖外部 CSS 的 `?v=` 缓存），公告弹窗/全局搜索/移动端分类浮层打开时隐藏 `#floating-actions` 与 `#back-to-top-container`；⑤移动端引擎切换复用 PC 端 `SearchEngineDropdown` 组件（30 引擎网格 + 管理入口）；⑥顶部分类导航 scroll-spy 联动（IntersectionObserver + 几何判定 + document 捕获阶段滚动兜底）；⑦通告详情页补分类导航条。CI 全绿 + 生产逐项实测通过。）**
+**最后更新：2026-12-08（第 45 次修订：1.0.123 搜索体验五项 —— ①搜索引擎切换集成进搜索框（与 PC 端 `SearchBar` 同款：图标按钮嵌在输入框左侧，点击弹出引擎网格），移除原先独立的底部切换栏；②引擎显示改用 `label`（如「百度移动」）而非 `name` 字段名（如 `baidu_m`）；③浏览器历史与站内书签参与查询匹配（此前历史只在空查询时出现，一输入就消失；现在按 `chrome.history.search` 带 `text` 请求 + 站内书签本地匹配，并遵守设置的 `showHistorySuggestions`/`showBookmarkSuggestions` 开关）；④搜索结果、浏览器历史、书签建议全部显示真实 favicon（走同源 `/api/favicon?domain=` 代理，失败回退类型图标）；⑤修复引擎网格列宽不均导致「百度移动」竖排单字（`repeat(auto-fill, minmax(84px,1fr))` + 标签单行省略）。CI 全绿 + 生产实测通过。）**
+
+上一轮第 44 次修订：1.0.122 前端七项反馈修复 —— ①侧边栏子分类真正可见（根因是全局扁平列表样式把树节点 li 压成 display:flex/overflow:hidden，子 ul 变 display:none；组件 scoped 显式声明 block/height:auto/overflow:visible）；②展开态 key 实际被写成占位符字面量导致旧数据一直生效，改用真实 key `favshub-sidebar-collapsed` 并清理全部遗留 key；③移动端首页横向溢出（`<main>` 作为 flex item 的 `min-width:auto` 被内容撑到 1200px，显式 `min-width:0`）；④弹窗层级改由 `useModalState` 响应式状态驱动（不再依赖外部 CSS 的 `?v=` 缓存），公告弹窗/全局搜索/移动端分类浮层打开时隐藏 `#floating-actions` 与 `#back-to-top-container`；⑤移动端引擎切换复用 PC 端 `SearchEngineDropdown` 组件（30 引擎网格 + 管理入口）；⑥顶部分类导航 scroll-spy 联动（IntersectionObserver + 几何判定 + document 捕获阶段滚动兜底）；⑦通告详情页补分类导航条。CI 全绿 + 生产逐项实测通过。）**
 
 上一轮第 43 次修订：1.0.112 前端 UI 三项反馈修复 —— 顶部分类导航改 pill 胶囊 + 图标 + 激活高亮 + 两端渐隐（隐藏原生滚动条）；侧边栏子分类默认全展开（改用「收起集合」模型持久化，不再受书签异步加载截断）；右下角悬浮件合并到 `#floating-actions` 统一容器（公告 FAB 与移动端搜索按钮垂直堆叠，不再互相遮挡）；全局搜索补回搜索引擎切换（29 引擎下拉）与浏览器历史区块。期间修复两处真实回归：`allFolderIds` computed 提前求值 `folderTree` 导致 SSR 500（`Cannot access 'folderTree' before initialization`），以及 HTML 注释含 `--` 提前闭合导致模板错乱。CI 全绿 + 生产实测通过。）**
 
@@ -21,17 +23,37 @@
 
 上一轮第 36 次修订：详情页首屏信息架构修正 —— 用户三条反馈「这俩板块太长了，应该放到详情页常见问题上方部分，不要放到首屏，首屏优先显示免费额度、接入信息、支持模型」「有效期之前不是转移到了 header 部分了么」「核实情况不是已经用背景水印替代了么」。首屏信息面板从「额度 / 领取条件 / 限制 / 有效期」四格收成**只剩免费额度**，「领取条件 / 限制」下移到 FAQ 上方，「核实情况」整块删除（核验状态本来就由中部圆形水印承担）。上一轮第 35 次修订：清掉门禁自身的三个尾巴（硬编码端口 / openssl 靶标依赖 / UI 接线层零测试）。**已发版 1.0.101 并部署**）**
 
-## ✅ 当前状态：生产已跑 CI 构建的正规镜像 1.0.122（2026-11-27）
+## ✅ 当前状态：生产已跑 CI 构建的正规镜像 1.0.123（2026-12-08）
 
 | 项 | 值 |
 |---|---|
-| **版本** | `1.0.122` |
-| **来源提交** | `4b046bd`（前序 `dd639cf` / `bd2317e` / `56ffdf5` / `fabca53` / `985cb31` / `c85dbbd` / `7d41ced` / `78cb67f` / `4424145`） |
-| **镜像 label** | `org.opencontainers.image.version=1.0.122` —— 部署前实测 label 一致后才 `up -d` |
-| **CI run** | Docker Publish `45975311710`（1.0.122）、`45973231152`、`45971665990`、`45969536423`、`45967790009`、`45965765392` 均 `success`；Nuxt quality 同步通过 |
+| **版本** | `1.0.123` |
+| **来源提交** | `c22aa2c` |
+| **镜像 label** | `org.opencontainers.image.version=1.0.123` —— 部署前实测 label 一致后才 `up -d` |
+| **CI run** | Docker Publish `47981741622`，`success` |
 | **健康检查** | `docker ps` → `Up (healthy)`；`/api/health` → `{"status":"ok","database":"connected"}` |
-| **回滚锚点** | 每次部署前 `docker tag` 打 `rollback-<ts>`；库备份 `data/backups/favshub.db.pre-deploy-<ts>` |
-| **部署后校验** | ① 侧边栏 5 分类全展开且子列表 `display:block`（高 80/160/200/240/120，对应 2/4/5/6/3 个子项）；② 390×844 弹出窗实测 `main` 383px、`documentElement.scrollWidth`=393 无横向滚动；③ 公告弹窗打开时 `#floating-actions` 与 `#back-to-top-container` 均 `display:none`（0×0）；④ 移动端分类浮层打开时 `#floating-actions` `display:none`，无重叠；⑤ 全局搜索引擎下拉 30 项（复用 `SearchEngineDropdown`，移动端 3 列网格，面板 338×262 在视口内）；⑥ 顶部分类导航 scroll-spy：派发 scroll 后高亮跟随（公司工具→公司工具、软件下载→软件下载）；⑦ 通告详情页分类导航 4 chip 且当前分类「客户端额度」高亮 |
+| **回滚锚点** | 部署前 `docker tag` 打 `rollback-<ts>`；库备份 `data/backups/favshub.db.pre-deploy-<ts>` |
+| **部署后校验** | ① 搜索框内左侧显示引擎图标按钮，点击弹出 30 个引擎网格（均显示中文 label：谷歌/必应/百度/百度移动/头条/搜狗/360/神马…）；② 底栏显示「谷歌」而非 `google`；③ 输入「百度」后出现「浏览器历史」区块（命中「…_百度搜索」等真实浏览记录）与「书签」区块（百度文心助手/百度翻译/百度健康TP/百度内容交易平台）；④ 26 个结果图标全部渲染真实 favicon（`/api/favicon?domain=wenxin.baidu.com` 等，`display:block`）；⑤ 引擎网格列宽均等 88.5px，「百度移动」单行显示 |
+
+### 1.0.123 附注（2026-12-08）
+
+- **引擎切换位置变更**：`.gs-engine-picker` 移入 `.gs-search-header`（搜索框内左侧），
+  与 PC 端 `SearchBar.vue` 的 `.search-icon-container` 同款交互；
+  原来挂在底部 `.gs-web-search` 栏里的切换按钮与 `.gs-engine-dropdown` 已删除。
+- **名称口径**：一律用 `engine.label`（后端 `search_engines.label = 百度移动`），
+  仅在 `label` 缺失时回退 `name`（`baidu_m`）。DB 里 `name` 是字段名不是显示名。
+- **浏览器历史参与查询**：`loadBrowserHistory(query)` 带 `text` 参数调扩展
+  `searchHistory`（`chrome.history.search`），与 PC 端 `SearchBar` 完全一致；
+  同时保留本地过滤兜底。查询变化 300ms 防抖。
+- **书签建议**：新增 `bookmarkSuggestions`，从 `bookmarksStore.bookmarks` 本地匹配，
+  遵守设置 `showBookmarkSuggestions` 开关；浏览器历史遵守 `showHistorySuggestions`。
+- **favicon**：`resolveBookmarkIcon(null, url)` → 同源 `/api/favicon?domain=` 代理
+  （服务端有本地缓存 + SSRF 防护，不用 Google 直连避免国内被墙）；
+  加载失败 `onFaviconError` 隐藏 img，露出同容器里的类型图标。
+- **引擎网格列宽**：`SearchEngineDropdown.vue` 的 scoped 样式改为
+  `repeat(auto-fill, minmax(84px, 1fr))` + 标签 `nowrap/ellipsis`，
+  修复全局 `repeat(6, 1fr)` 下长标签被挤成竖排单字的问题（PC 与移动端同时受益）。
+- **本次为纯前端发版**：无 API / schema / 鉴权 / 同步协议变更。
 
 ### 1.0.122 附注（2026-11-27）
 
