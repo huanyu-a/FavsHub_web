@@ -26,7 +26,32 @@
           <h2 id="global-search-title" class="gs-sr-only">全站搜索</h2>
 
           <header class="gs-search-header">
-            <i class="ri-search-2-line gs-leading-icon" aria-hidden="true"></i>
+            <!-- 搜索引擎切换：与 PC 端搜索栏同款 —— 图标按钮嵌在输入框左侧，点击展开引擎网格 -->
+            <div class="gs-engine-picker">
+              <button
+                type="button"
+                class="gs-engine-trigger"
+                title="切换搜索引擎"
+                aria-label="切换搜索引擎"
+                :aria-expanded="showEngineDropdown"
+                @click="showEngineDropdown = !showEngineDropdown"
+              >
+                <img
+                  :src="currentEngine?.icon || '/images/placeholder-icon.svg'"
+                  :alt="currentEngine?.label || currentEngine?.name || '搜索引擎'"
+                  class="gs-engine-trigger-icon"
+                >
+                <i class="ri-arrow-down-s-line gs-engine-trigger-caret" aria-hidden="true"></i>
+              </button>
+              <div v-if="showEngineDropdown" class="gs-engine-dropdown-wrap">
+                <SearchEngineDropdown
+                  :engines="engines"
+                  :visible="showEngineDropdown"
+                  @select="selectEngine"
+                  @manage="manageEngines"
+                />
+              </div>
+            </div>
             <input
               ref="inputRef"
               v-model="query"
@@ -97,7 +122,17 @@
                   @mouseenter="activeIndex = resultIndex(meta.key, localIndex)"
                   @click="selectResult(result)"
                 >
-                  <span class="gs-result-icon"><i :class="meta.icon" aria-hidden="true"></i></span>
+                  <span class="gs-result-icon">
+                    <img
+                      v-if="resultFavicon(result)"
+                      :src="resultFavicon(result)!"
+                      :alt="''"
+                      class="gs-result-favicon"
+                      loading="lazy"
+                      @error="onFaviconError"
+                    >
+                    <i v-else :class="meta.icon" aria-hidden="true"></i>
+                  </span>
                   <span class="gs-result-copy">
                     <span class="gs-result-title">{{ result.title }}</span>
                     <span v-if="result.subtitle" class="gs-result-subtitle">{{ result.subtitle }}</span>
@@ -155,30 +190,6 @@
                 </div>
               </section>
 
-              <!-- 浏览器历史（仅扩展可用时显示） -->
-              <section v-if="browserHistory.length" class="gs-recent-section">
-                <div class="gs-section-heading">
-                  <h3 class="gs-section-title">浏览器历史</h3>
-                </div>
-                <div class="gs-recent-visits">
-                  <a
-                    v-for="item in browserHistory"
-                    :key="item.url"
-                    :href="item.url"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="gs-result gs-recent-visit"
-                  >
-                    <span class="gs-result-icon"><i class="ri-global-line" aria-hidden="true"></i></span>
-                    <span class="gs-result-copy">
-                      <span class="gs-result-title">{{ item.title || item.url }}</span>
-                      <span v-if="item.url" class="gs-result-subtitle">{{ item.url }}</span>
-                    </span>
-                    <i class="ri-external-link-line gs-visit-type" aria-hidden="true"></i>
-                  </a>
-                </div>
-              </section>
-
               <section v-if="recentVisits.length" class="gs-recent-section">
                 <div class="gs-section-heading">
                   <h3 class="gs-section-title">最近访问</h3>
@@ -219,17 +230,83 @@
                 </div>
               </section>
             </template>
+
+            <!-- 浏览器历史：独立于站内搜索结果，空查询时显示最近记录，
+                 有查询时按标题/URL 过滤（仅浏览器扩展激活时才有数据） -->
+            <section v-if="browserHistory.length" class="gs-recent-section">
+              <div class="gs-section-heading">
+                <h3 class="gs-section-title">浏览器历史</h3>
+                <span class="gs-section-count">{{ browserHistory.length }}</span>
+              </div>
+              <div class="gs-recent-visits">
+                <a
+                  v-for="item in browserHistory"
+                  :key="item.url"
+                  :href="item.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="gs-result gs-recent-visit"
+                >
+                  <span class="gs-result-icon">
+                    <img
+                      v-if="historyFavicon(item.url)"
+                      :src="historyFavicon(item.url)!"
+                      :alt="''"
+                      class="gs-result-favicon"
+                      loading="lazy"
+                      @error="onFaviconError"
+                    >
+                    <i v-else class="ri-global-line" aria-hidden="true"></i>
+                  </span>
+                  <span class="gs-result-copy">
+                    <span class="gs-result-title">{{ item.title || item.url }}</span>
+                    <span v-if="item.url" class="gs-result-subtitle">{{ item.url }}</span>
+                  </span>
+                  <i class="ri-external-link-line gs-visit-type" aria-hidden="true"></i>
+                </a>
+              </div>
+            </section>
+            <!-- 书签建议：站内书签按关键词本地匹配（与 PC 端搜索栏的书签建议同源） -->
+            <section v-if="bookmarkSuggestions.length" class="gs-recent-section">
+              <div class="gs-section-heading">
+                <h3 class="gs-section-title">书签</h3>
+                <span class="gs-section-count">{{ bookmarkSuggestions.length }}</span>
+              </div>
+              <div class="gs-recent-visits">
+                <a
+                  v-for="item in bookmarkSuggestions"
+                  :key="item.url"
+                  :href="item.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="gs-result gs-recent-visit"
+                >
+                  <span class="gs-result-icon">
+                    <img
+                      v-if="historyFavicon(item.url)"
+                      :src="historyFavicon(item.url)!"
+                      :alt="''"
+                      class="gs-result-favicon"
+                      loading="lazy"
+                      @error="onFaviconError"
+                    >
+                    <i v-else class="ri-bookmark-line" aria-hidden="true"></i>
+                  </span>
+                  <span class="gs-result-copy">
+                    <span class="gs-result-title">{{ item.title }}</span>
+                    <span class="gs-result-subtitle">{{ item.url }}</span>
+                  </span>
+                  <i class="ri-external-link-line gs-visit-type" aria-hidden="true"></i>
+                </a>
+              </div>
+            </section>
           </div>
 
-          <!-- 网页搜索：当前引擎 + 切换 + 跳转（复用 PC 端 SearchEngineDropdown） -->
+          <!-- 网页搜索：用当前引擎去搜网页。引擎切换按钮已移到搜索框内（与 PC 端一致）。 -->
           <div class="gs-web-search">
             <div class="gs-web-search-left">
-              <img
-                :src="currentEngine?.icon || '/images/placeholder-icon.svg'"
-                :alt="currentEngine?.name || '搜索引擎'"
-                class="gs-web-engine-icon"
-              >
-              <span class="gs-web-engine-name">{{ currentEngine?.name || '网页搜索' }}</span>
+              <span class="gs-web-engine-name">{{ currentEngine?.label || currentEngine?.name || '网页搜索' }}</span>
+              <span class="gs-web-engine-hint">按 Enter 用该引擎搜索网页</span>
             </div>
             <div class="gs-web-search-right">
               <button
@@ -241,24 +318,6 @@
                 <i class="ri-external-link-line" aria-hidden="true"></i>
                 搜索网页
               </button>
-              <button
-                type="button"
-                class="gs-web-engine-toggle"
-                aria-label="切换搜索引擎"
-                :aria-expanded="showEngineDropdown"
-                @click="showEngineDropdown = !showEngineDropdown"
-              >
-                <i class="ri-arrow-down-s-line" aria-hidden="true"></i>
-              </button>
-            </div>
-            <!-- 引擎网格：与 PC 端搜索栏共用 SearchEngineDropdown 组件与样式 -->
-            <div class="gs-engine-dropdown-wrap">
-              <SearchEngineDropdown
-                :engines="engines"
-                :visible="showEngineDropdown"
-                @select="selectEngine"
-                @manage="manageEngines"
-              />
             </div>
           </div>
 
@@ -281,6 +340,7 @@
 <script setup lang="ts">
 import type { GlobalSearchGroup, GlobalSearchType } from '~/composables/useGlobalSearch'
 import SearchEngineDropdown from './SearchEngineDropdown.vue'
+import { resolveBookmarkIcon } from '~/utils/favicon'
 
 const inputRef = ref<HTMLInputElement | null>(null)
 const { isMobile } = useMobile()
@@ -334,12 +394,79 @@ function searchWeb() {
   window.open(url, '_blank', 'noopener')
 }
 
+/**
+ * 结果/历史的 favicon 地址。
+ *
+ * 走同源 `/api/favicon?domain=` 代理（服务端有本地缓存 + SSRF 防护），
+ * 不用 Google 直连 —— 国内会被墙，且会拖慢面板打开。
+ * 内网/私有域名解析不出图标时返回 null，调用方回落到类型图标。
+ */
+function resultFavicon(result: { url?: string }): string | null {
+  return resolveBookmarkIcon(null, result?.url || null)
+}
+
+function historyFavicon(url: string | undefined): string | null {
+  return resolveBookmarkIcon(null, url || null)
+}
+
+/** favicon 加载失败 → 隐藏 img，露出同一容器里的类型图标 */
+function onFaviconError(event: Event) {
+  const el = event.target as HTMLElement | null
+  if (el) el.style.display = 'none'
+}
+
 // ── 浏览器历史（通过扩展读取；无扩展时为空）────────────────────
 interface BrowserHistoryItem {
   url: string
   title: string
 }
-const browserHistory = ref<BrowserHistoryItem[]>([])
+const browserHistoryAll = ref<BrowserHistoryItem[]>([])
+
+// 站内书签（书签分组结果之外的补充来源，与 PC 端 SearchBar 的书签建议同源）
+const bookmarksStore = useBookmarksStore()
+const settingsStore = useSettingsStore()
+
+/**
+ * 站内书签建议：按标题/URL 匹配当前关键词。
+ *
+ * 与 PC 端搜索栏一致：站内搜索接口（/api/search）返回的是分组结果，
+ * 书签建议是另一路「本地即匹配」的补充，移动端此前完全没有。
+ * 同时遵守设置里的「书签建议」开关（PC 端同一口径）。
+ */
+const bookmarkSuggestions = computed<{ title: string; url: string }[]>(() => {
+  if (!settingsStore.get('showBookmarkSuggestions', true)) return []
+  const q = normalizedQuery.value.toLowerCase()
+  if (!q) return []
+  const out: { title: string; url: string }[] = []
+  for (const b of bookmarksStore.bookmarks) {
+    if (!b?.url) continue
+    const title = b.title || b.url
+    if (!title.toLowerCase().includes(q) && !b.url.toLowerCase().includes(q)) continue
+    out.push({ title, url: b.url })
+    if (out.length >= 10) break
+  }
+  return out
+})
+
+/**
+ * 当前展示的浏览器历史。
+ *
+ * **参与查询匹配**：用户输入关键词后历史记录不该消失（此前它只在
+ * `!normalizedQuery` 分支渲染，一输入就没了 —— 用户实测反馈）。
+ * 这里对已加载的历史做本地过滤：标题或 URL 命中即保留，
+ * 空查询时展示最近的一批。
+ */
+const browserHistory = computed<BrowserHistoryItem[]>(() => {
+  // 遵守设置里的「历史建议」开关（与 PC 端搜索栏同一口径）
+  if (!settingsStore.get('showHistorySuggestions', true)) return []
+  const q = normalizedQuery.value.toLowerCase()
+  const all = browserHistoryAll.value
+  if (!q) return all.slice(0, 10)
+  const hits = all.filter(item => (
+    item.title.toLowerCase().includes(q) || item.url.toLowerCase().includes(q)
+  ))
+  return hits.slice(0, 10)
+})
 
 function sendExtensionMessage(action: string, extraParams: Record<string, any> = {}): Promise<any> {
   return new Promise((resolve) => {
@@ -363,11 +490,21 @@ function sendExtensionMessage(action: string, extraParams: Record<string, any> =
   })
 }
 
-async function loadBrowserHistory() {
+/**
+ * 读取浏览器历史。
+ *
+ * - 空查询：拉最近一批（用于「最近访问」区）
+ * - 有查询：**带 text 参数向扩展请求**（与 PC 端 SearchBar 完全一致）——
+ *   扩展侧用 chrome.history.search 精确匹配，能搜到本地全量历史；
+ *   只靠前端拿 200 条再本地过滤会漏掉命中的旧记录。
+ */
+async function loadBrowserHistory(query = '') {
   if (!import.meta.client) return
   if (document.documentElement.getAttribute('data-favshub-ext') !== 'active') return
   try {
-    const res = await sendExtensionMessage('searchHistory', { text: '', maxResults: 200 })
+    const params: Record<string, any> = { text: query, maxResults: query ? 100 : 200 }
+    if (query) params.startTime = Date.now() - 30 * 24 * 60 * 60 * 1000
+    const res = await sendExtensionMessage('searchHistory', params)
     if (!res?.success || !Array.isArray(res.items)) return
     const domainCounts: Record<string, number> = {}
     const unique = new Map<string, BrowserHistoryItem>()
@@ -380,15 +517,16 @@ async function loadBrowserHistory() {
       if (domainCounts[domain] > 3) continue
       if (unique.has(item.url)) continue
       unique.set(item.url, { url: item.url, title: item.title || '' })
-      if (unique.size >= 20) break
+      if (unique.size >= 60) break
     }
-    browserHistory.value = [...unique.values()]
+    browserHistoryAll.value = [...unique.values()]
   } catch { /* 扩展不可用时静默 */ }
 }
 
 onMounted(() => {
   document.addEventListener('click', (e) => {
-    if (!(e.target as HTMLElement).closest('.gs-web-search')) {
+    // 引擎下拉挂在搜索框左侧的触发按钮里（.gs-engine-picker）
+    if (!(e.target as HTMLElement).closest('.gs-engine-picker')) {
       showEngineDropdown.value = false
     }
   })
@@ -406,6 +544,16 @@ const groupMeta: Array<{ key: GlobalSearchGroup; label: string; icon: string }> 
 ]
 
 const normalizedQuery = computed(() => query.value.replace(/\s+/g, ' ').trim())
+
+// 查询变化 → 带 text 参数重新向扩展请求浏览器历史（与 PC 端搜索栏同款，300ms 防抖）
+let historyDebounceTimer: ReturnType<typeof setTimeout> | null = null
+watch(normalizedQuery, (q) => {
+  if (historyDebounceTimer) clearTimeout(historyDebounceTimer)
+  historyDebounceTimer = setTimeout(() => {
+    historyDebounceTimer = null
+    void loadBrowserHistory(q)
+  }, 300)
+})
 const visibleGroups = computed(() => groupMeta.filter(meta => groups.value[meta.key].length > 0))
 const liveMessage = computed(() => {
   if (loading.value) return '正在搜索'
@@ -566,6 +714,41 @@ onBeforeUnmount(() => {
   color: var(--color-primary, var(--primary));
 }
 
+/* ── 搜索引擎选择器（嵌在搜索框左侧，与 PC 端搜索栏同款）───────── */
+.gs-engine-picker {
+  position: relative;
+  flex-shrink: 0;
+}
+.gs-engine-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px 3px 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-raised);
+  cursor: pointer;
+  transition: border-color 140ms, background 140ms;
+}
+.gs-engine-trigger:hover {
+  border-color: var(--border-focus);
+  background: var(--surface-hover);
+}
+.gs-engine-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.gs-engine-trigger-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+.gs-engine-trigger-caret {
+  font-size: 14px;
+  color: var(--text-tertiary);
+}
+
 .gs-input {
   min-width: 0;
   flex: 1;
@@ -685,6 +868,15 @@ onBeforeUnmount(() => {
   font-size: 18px;
 }
 
+/* favicon：填满图标位，加载失败时 JS 隐藏 img，露出同容器里的类型图标 */
+.gs-result-favicon {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: contain;
+  background: transparent;
+}
+
 .gs-result-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
 .gs-result-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 550; }
 .gs-result-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-tertiary); font-size: 12px; }
@@ -714,6 +906,7 @@ onBeforeUnmount(() => {
 .gs-shortcuts { padding: 4px 0 6px; }
 .gs-empty + .gs-shortcuts { padding-top: 0; }
 .gs-section-heading { display: flex; align-items: center; justify-content: space-between; padding: 4px 10px 8px; }
+.gs-section-count { color: var(--text-tertiary); font-size: 11px; }
 .gs-shortcuts > .gs-section-title { display: block; padding: 4px 10px 8px; }
 
 .gs-text-button {
@@ -790,15 +983,17 @@ onBeforeUnmount(() => {
   gap: 8px;
   min-width: 0;
 }
-.gs-web-engine-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  object-fit: contain;
-}
 .gs-web-engine-name {
   color: var(--text-secondary);
   font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-web-engine-hint {
+  color: var(--text-tertiary);
+  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -830,60 +1025,28 @@ onBeforeUnmount(() => {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.gs-web-engine-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--text-tertiary);
-  background: var(--surface-raised);
-  cursor: pointer;
-}
-.gs-web-engine-toggle:hover {
-  background: var(--surface-hover);
-}
-/* 引擎下拉容器：SearchEngineDropdown 自身是 absolute 定位（left:0; top:100%），
-   这里给它一个相对定位的包裹层，让它从网页搜索栏向上弹出。
-   移动端 580px 宽的网格在窄屏放不下 → 由 floating 样式收窄（见下方媒体查询）。 */
+/* 引擎下拉：挂在搜索框左侧的触发按钮下方（与 PC 端搜索栏同款：点击图标弹出网格）。
+   SearchEngineDropdown 自身是 absolute 定位（left:0; top:100%），
+   这里给它一个相对定位的包裹层，并用固定宽度让它不随触发按钮挤压。 */
 .gs-engine-dropdown-wrap {
   position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: 100%;
-  z-index: 20;
+  left: 0;
+  top: 100%;
+  z-index: 30;
+  margin-top: 6px;
 }
 .gs-engine-dropdown-wrap :deep(.search-engine-dropdown) {
   position: relative;
   left: auto;
   top: auto;
-  width: 100%;
+  width: min(420px, calc(100vw - 48px));
   margin-top: 0;
   padding: 12px;
   background: var(--surface-raised);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-lg, 0 8px 24px rgba(0,0,0,0.12));
 }
-.gs-engine-dropdown-wrap :deep(.search-engine-options-container) {
-  grid-template-columns: repeat(6, 1fr);
-  gap: 10px;
-  max-height: 240px;
-  overflow-y: auto;
-}
-
-@media (max-width: 768px) {
-  .gs-engine-dropdown-wrap :deep(.search-engine-options-container) {
-    grid-template-columns: repeat(4, 1fr);
-  }
-}
-@media (max-width: 480px) {
-  .gs-engine-dropdown-wrap :deep(.search-engine-options-container) {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
+/* 网格列宽与标签截断由 SearchEngineDropdown 组件自身的 scoped 样式负责（PC/移动同款） */
 
 .gs-footer {
   display: flex;

@@ -52,3 +52,30 @@ defineEmits<{
 }>()
 </script>
 
+<style scoped>
+/* 引擎网格：固定列宽，避免「百度移动」这类长标签被挤成竖排单字
+   （全局 main-bundle.css 里是 repeat(6,1fr)，列宽由内容撑开 → 长标签换行）。
+   这里用 auto-fill + minmax 让每格等宽并自适应容器宽度。 */
+.search-engine-options-container {
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)) !important;
+  gap: 10px;
+  /* 高度自适应：面板（.gs-panel）是 overflow:hidden 的固定高度容器，
+     下拉必须自己收住，否则超出部分会被裁掉（2026-12-08 实测）。
+     60vh 上限 + 面板内留白，窄屏也不会顶到边。 */
+  max-height: min(260px, 52vh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.search-engine-option {
+  min-width: 0;
+}
+.search-engine-option-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>
+
