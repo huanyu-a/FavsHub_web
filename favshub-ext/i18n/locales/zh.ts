@@ -347,6 +347,7 @@ export default {
     "ui.settings.shortcut_unset": "未设置",
     "ui.settings.shortcut_restore": "恢复默认快捷键",
     "ui.settings.shortcut_restored": "已恢复默认快捷键",
+    "ui.settings.shortcut_failed_hint": "以下快捷键未被浏览器接受（可能被其他扩展占用）：",
     "ui.settings.shortcut_no_change": "默认快捷键未被写入，可能与其他扩展冲突，请在浏览器扩展页手动设置",
     "ui.settings.logged_out": "已退出登录",
     "ui.ctx.menu_title": "添加到 FavsHub",

@@ -1,3 +1,5 @@
+import { shortcutSyncResultStorage } from '@/utils/storage';
+
 /**
  * 快捷键兜底注册。
  *
@@ -91,11 +93,17 @@ function isMac(): boolean {
  */
 export async function ensureDefaultShortcuts(): Promise<string[]> {
   const applied: string[] = [];
+  const failed: { name: string; shortcut: string; error: string }[] = [];
+  let snapshot: { name: string; shortcut: string }[] = [];
   const api = commandsApi();
 
   if (api) {
     try {
       const commands = await api.getAll();
+      snapshot = commands
+        .filter((c): c is { name: string; shortcut?: string } => typeof c.name === 'string')
+        .map(c => ({ name: c.name, shortcut: c.shortcut || '' }));
+
       for (const cmd of commands) {
         const name = cmd.name;
         if (!name) continue;
@@ -108,14 +116,27 @@ export async function ensureDefaultShortcuts(): Promise<string[]> {
         try {
           await api.update({ name, shortcut });
           applied.push(name);
-        } catch {
-          // 该命令不允许被 update（部分浏览器保留 `_execute_action`）→ 跳过
+        } catch (error) {
+          // 浏览器拒绝写入（键位被其他扩展占用、或该命令不许改）→ 记下原因
+          failed.push({ name, shortcut, error: error instanceof Error ? error.message : String(error) });
         }
       }
-    } catch {
-      // commands API 不可用 → 静默
+    } catch (error) {
+      failed.push({ name: '*', shortcut: '', error: error instanceof Error ? error.message : String(error) });
     }
+  } else {
+    failed.push({ name: '*', shortcut: '', error: 'commands API unavailable' });
   }
+
+  // 落盘结果供设置页显示 —— 静默失败是本问题最难查的地方，必须留痕
+  try {
+    await shortcutSyncResultStorage.setValue({
+      at: Date.now(),
+      applied,
+      failed,
+      current: snapshot,
+    });
+  } catch { /* 存储异常不影响注册本身 */ }
 
   return applied;
 }

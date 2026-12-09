@@ -2,7 +2,7 @@
 import BottomNav from '@/components/BottomNav.vue';
 import PopupLayout from '@/components/PopupLayout.vue';
 import PageTitle from '@/components/title.vue';
-import { baseUrlStorage, tokenStorage, userInfoStorage, enableFloatingBallStorage, languageStorage, type AppLanguage } from '@/utils/storage';
+import { baseUrlStorage, tokenStorage, userInfoStorage, enableFloatingBallStorage, languageStorage, shortcutSyncResultStorage, type AppLanguage, type ShortcutSyncResult } from '@/utils/storage';
 import { request } from '@/utils/request';
 import { currentLanguage } from '@/utils/server-errors';
 import { ensureDefaultShortcuts, DEFAULT_COMMAND_SHORTCUTS } from '@/utils/shortcuts';
@@ -223,6 +223,8 @@ async function handleLogout() {
 const shortcutOpenPanel = ref('');
 const shortcutActivate = ref('');
 const isRestoringShortcuts = ref(false);
+/** 上次自动注册的结果（含被浏览器拒绝的命令与原因） */
+const syncResult = ref<ShortcutSyncResult | null>(null);
 
 async function loadShortcuts() {
   try {
@@ -234,7 +236,15 @@ async function loadShortcuts() {
     shortcutOpenPanel.value = '';
     shortcutActivate.value = '';
   }
+  try {
+    syncResult.value = await shortcutSyncResultStorage.getValue();
+  } catch {
+    syncResult.value = null;
+  }
 }
+
+/** 被浏览器拒绝注册的命令（用于在设置页把「静默失败」显示成原因） */
+const failedShortcuts = computed(() => syncResult.value?.failed ?? []);
 
 /**
  * 恢复默认快捷键。
@@ -357,6 +367,11 @@ onMounted(() => {
             <p v-if="!shortcutOpenPanel || !shortcutActivate" class="text-[11px] leading-5 text-stone-500">
               默认：{{ t('ui.settings.shortcut_open_panel') }} {{ defaultPanelHint }} ·
               {{ t('ui.settings.shortcut_activate') }} {{ defaultActivateHint }}
+            </p>
+            <!-- 自动注册被浏览器拒绝时，把原因显示出来（否则用户只看到「未设置」，无从判断） -->
+            <p v-if="failedShortcuts.length" class="rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-5 text-amber-700">
+              {{ t('ui.settings.shortcut_failed_hint') }}
+              <span v-for="f in failedShortcuts" :key="f.name">· {{ f.name }} {{ f.shortcut }}（{{ f.error }}）</span>
             </p>
             <n-button :loading="isRestoringShortcuts" block secondary type="primary" @click="handleRestoreShortcuts">
               {{ t('ui.settings.shortcut_restore') }}
