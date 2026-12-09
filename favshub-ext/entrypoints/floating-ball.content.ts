@@ -136,7 +136,7 @@ export default defineContentScript({
       floatingButton.setAttribute('aria-label', `FavsHub — ${tt('ui.fb.tooltip_click_desc')}`);
       floatingButton.setAttribute('aria-expanded', 'false');
       floatingButton.setAttribute('aria-controls', 'favshub-sidebar');
-      floatingButton.setAttribute('aria-keyshortcuts', 'Alt+B');
+      floatingButton.setAttribute('aria-keyshortcuts', 'Alt+Shift+B');
 
       // 获取扩展图标 — 通过 background 转换 data URL（content script 无法直接访问 chrome-extension://）
       (async () => {
