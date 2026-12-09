@@ -2,10 +2,10 @@
 import BottomNav from '@/components/BottomNav.vue';
 import PopupLayout from '@/components/PopupLayout.vue';
 import PageTitle from '@/components/title.vue';
-import { baseUrlStorage, tokenStorage, userInfoStorage, enableFloatingBallStorage, languageStorage, shortcutSyncResultStorage, type AppLanguage, type ShortcutSyncResult } from '@/utils/storage';
+import { baseUrlStorage, tokenStorage, userInfoStorage, enableFloatingBallStorage, languageStorage, type AppLanguage } from '@/utils/storage';
 import { request } from '@/utils/request';
 import { currentLanguage } from '@/utils/server-errors';
-import { ensureDefaultShortcuts, DEFAULT_COMMAND_SHORTCUTS } from '@/utils/shortcuts';
+import { readActualShortcuts, shortcutOf, openShortcutSettingsPage, DEFAULT_COMMAND_SHORTCUTS, SIDE_PANEL_COMMAND } from '@/utils/shortcuts';
 import { t, setLocale } from '@/i18n';
 
 const message = useMessage();
@@ -222,71 +222,38 @@ async function handleLogout() {
 // 浏览器把快捷键存在它自己的配置里，只有 `commands.getAll()` 能读到真实值
 const shortcutOpenPanel = ref('');
 const shortcutActivate = ref('');
-const isRestoringShortcuts = ref(false);
-/** 上次自动注册的结果（含被浏览器拒绝的命令与原因） */
-const syncResult = ref<ShortcutSyncResult | null>(null);
+const isOpeningShortcutPage = ref(false);
 
 async function loadShortcuts() {
-  try {
-    const commands = (await browser.commands.getAll()) as Array<{ name?: string; shortcut?: string }>;
-    const find = (name: string) => commands.find(c => c.name === name)?.shortcut || '';
-    shortcutOpenPanel.value = find('open_side_panel');
-    shortcutActivate.value = find('_execute_action');
-  } catch {
-    shortcutOpenPanel.value = '';
-    shortcutActivate.value = '';
-  }
-  try {
-    syncResult.value = await shortcutSyncResultStorage.getValue();
-  } catch {
-    syncResult.value = null;
-  }
-}
-
-/** 被浏览器拒绝注册的命令（用于在设置页把「静默失败」显示成原因） */
-const failedShortcuts = computed(() => syncResult.value?.failed ?? []);
-
-/**
- * 探测浏览器实际提供的 commands API 方法。
- *
- * `commands.update` 的可用性因浏览器/版本而异，且失败是静默的。
- * 直接把运行时真相读出来，比猜靠谱（2026-12-09 连续几版「构建通过但没注册」）。
- */
-const apiProbe = ref<Record<string, unknown> | null>(null);
-
-async function handleProbeApi() {
-  try {
-    const res = await browser.runtime.sendMessage({ action: 'probeCommandsApi' });
-    apiProbe.value = res as Record<string, unknown>;
-  } catch (error) {
-    apiProbe.value = { error: error instanceof Error ? error.message : String(error) };
-  }
+  // Chromium 只提供 getAll —— 这是读当前键位的唯一途径
+  const states = await readActualShortcuts();
+  shortcutOpenPanel.value = shortcutOf(states, SIDE_PANEL_COMMAND);
+  shortcutActivate.value = shortcutOf(states, '_execute_action');
 }
 
 /**
- * 恢复默认快捷键。
+ * 打开浏览器扩展快捷键设置页。
  *
- * `ensureDefaultShortcuts()` 本身幂等且只填空位，所以这里直接重跑即可：
- * 空着的命令会被填上默认键位，用户已自定义的仍然不动。
+ * ⚠️ 这不是「偷懒」，是 Chromium 的硬限制：扩展**没有任何 API** 能自行设置快捷键
+ * （`commands.update`/`reset` 是 Firefox 专有，本机实测 `chrome.commands` 只有 `getAll`）。
+ * 唯一能让用户改键位的入口就是浏览器的快捷键设置页。
  */
-async function handleRestoreShortcuts() {
-  isRestoringShortcuts.value = true;
+async function handleOpenShortcutPage() {
+  isOpeningShortcutPage.value = true;
   try {
-    const applied = await ensureDefaultShortcuts();
-    await loadShortcuts();
-    if (applied.length > 0) {
-      message.success(t('ui.settings.shortcut_restored'));
+    const ok = await openShortcutSettingsPage();
+    if (ok) {
+      message.success(t('ui.settings.shortcut_page_opened'));
     } else {
-      // 全都没写上：多半是键位被别的扩展占了，或浏览器不允许改
-      message.warning(t('ui.settings.shortcut_no_change'));
+      message.warning(t('ui.settings.shortcut_page_open_failed'));
     }
   } finally {
-    isRestoringShortcuts.value = false;
+    isOpeningShortcutPage.value = false;
   }
 }
 
-/** 展示用的默认键位文案（未设置时提示用户默认是什么） */
-const defaultPanelHint = computed(() => DEFAULT_COMMAND_SHORTCUTS.open_side_panel?.default || '');
+/** 展示用的默认键位文案（未设置时提示用户浏览器会给什么） */
+const defaultPanelHint = computed(() => DEFAULT_COMMAND_SHORTCUTS[SIDE_PANEL_COMMAND]?.default || '');
 const defaultActivateHint = computed(() => DEFAULT_COMMAND_SHORTCUTS._execute_action?.default || '');
 
 onMounted(() => {
@@ -381,22 +348,18 @@ onMounted(() => {
               <span class="text-xs font-medium text-stone-700">{{ t('ui.settings.shortcut_activate') }}</span>
               <span class="fh-kbd-badge">{{ shortcutActivate || t('ui.settings.shortcut_unset') }}</span>
             </div>
-            <p v-if="!shortcutOpenPanel || !shortcutActivate" class="text-[11px] leading-5 text-stone-500">
-              默认：{{ t('ui.settings.shortcut_open_panel') }} {{ defaultPanelHint }} ·
-              {{ t('ui.settings.shortcut_activate') }} {{ defaultActivateHint }}
+            <!-- 浏览器会在「命令首次出现」时按下列建议值自动填入；未填上时多半是被别的扩展占了 -->
+            <p class="text-[11px] leading-5 text-stone-500">
+              {{ t('ui.settings.shortcut_suggested') }}
+              {{ t('ui.settings.shortcut_open_panel') }} <b>{{ defaultPanelHint }}</b> ·
+              {{ t('ui.settings.shortcut_activate') }} <b>{{ defaultActivateHint }}</b>
             </p>
-            <!-- 自动注册被浏览器拒绝时，把原因显示出来（否则用户只看到「未设置」，无从判断） -->
-            <p v-if="failedShortcuts.length" class="rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-5 text-amber-700">
-              {{ t('ui.settings.shortcut_failed_hint') }}
-              <span v-for="f in failedShortcuts" :key="f.name">· {{ f.name }} {{ f.shortcut }}（{{ f.error }}）</span>
+            <p class="rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-5 text-amber-700">
+              {{ t('ui.settings.shortcut_no_api_hint') }}
             </p>
-            <n-button :loading="isRestoringShortcuts" block secondary type="primary" @click="handleRestoreShortcuts">
-              {{ t('ui.settings.shortcut_restore') }}
+            <n-button :loading="isOpeningShortcutPage" block secondary type="primary" @click="handleOpenShortcutPage">
+              {{ t('ui.settings.shortcut_open_page') }}
             </n-button>
-            <n-button block quaternary @click="handleProbeApi">
-              {{ t('ui.settings.shortcut_probe') }}
-            </n-button>
-            <pre v-if="apiProbe" class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-stone-100 p-2 text-[10px] leading-4 text-stone-600">{{ JSON.stringify(apiProbe, null, 2) }}</pre>
           </div>
         </section>
 

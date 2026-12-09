@@ -2,184 +2,106 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { browser } from '#imports';
 
 /**
- * `utils/shortcuts.ts` 的自动注册契约。
+ * `utils/shortcuts.ts` 的契约。
  *
- * 不能改坏的三件事：
- *   1. 空键位 → 填默认值（否则用户永远看到「未设置」）；
- *   2. 用户已设的键位 → 一个都不许动（`commands.update` 会覆盖用户偏好）；
- *   3. **幂等且可重试用** —— 早先「只跑一次」的标记曾把重试也挡住：
- *      第一次撞车失败后标记照样置 true，换键位后再也不生效（2026-12-09 实测）。
+ * 关键背景：**Chromium 不支持程序化设置快捷键**。
+ * 运行时探测（Edge 158）显示 `chrome.commands` / `browser.commands` 都只有 `getAll`；
+ * `commands.update()` / `commands.reset()` 是 Firefox 专有。所以这个模块：
+ *
+ *   1. 只**读**实际键位（`readActualShortcuts`），供设置页展示；
+ *   2. 默认键位表就是 manifest 的 `suggested_key`，一致性由测试锁定；
+ *   3. 侧边栏命令名必须带 `_v2` —— Chromium 只在命令「首次出现」时应用
+ *      suggested_key，沿用旧名改键位不会重新应用（实测证据见下）。
  */
+
+const { readActualShortcuts, shortcutOf, DEFAULT_COMMAND_SHORTCUTS, SIDE_PANEL_COMMAND } = await import('@/utils/shortcuts');
 
 interface FakeCommand {
   name?: string;
   shortcut?: string;
 }
 
-const { ensureDefaultShortcuts, DEFAULT_COMMAND_SHORTCUTS } = await import('@/utils/shortcuts');
-
-function stubCommands(commands: FakeCommand[]): {
-  getAll: ReturnType<typeof vi.fn>;
-  update: ReturnType<typeof vi.fn>;
-  reset: ReturnType<typeof vi.fn>;
-} {
+function stubCommands(commands: FakeCommand[]) {
   const getAll = vi.fn(async () => commands);
-  const update = vi.fn(async ({ name, shortcut }: { name: string; shortcut: string }) => {
-    const target = commands.find(c => c.name === name);
-    if (target) target.shortcut = shortcut;
-  });
-  const reset = vi.fn(async (name: string) => {
-    const target = commands.find(c => c.name === name);
-    if (target) target.shortcut = DEFAULT_COMMAND_SHORTCUTS[name]?.default || '';
-  });
-  Object.assign(browser.commands, { getAll, update, reset });
-  return { getAll, update, reset };
+  Object.assign(browser.commands, { getAll });
+  return { getAll };
 }
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  // Object.assign 是累加的：上一用例把 getAll/update 置 undefined 会残留，
-  // 这里先把 commands 整体清掉，保证每个用例从干净状态开始。
-  Object.assign(browser.commands, {
-    getAll: undefined,
-    update: undefined,
-    reset: undefined,
-  });
-  // 隔离 chrome 全局：commandsApi() 会先看 chrome.commands 再看 browser.commands，
-  // 测试里只 mock browser.commands，必须确保 chrome 那条路不抢先命中。
-  vi.stubGlobal('chrome', undefined);
+  Object.assign(browser.commands, { getAll: undefined });
 });
 
-describe('ensureDefaultShortcuts', () => {
-  it('空键位的命令会被填入默认值', async () => {
-    const { update } = stubCommands([
-      { name: 'open_side_panel', shortcut: '' },
-      { name: '_execute_action', shortcut: '' },
+describe('readActualShortcuts', () => {
+  it('读取浏览器实际分配的键位', async () => {
+    stubCommands([
+      { name: 'open_side_panel_v2', shortcut: 'Alt+Shift+B' },
+      { name: '_execute_action', shortcut: 'Ctrl+Shift+Y' },
     ]);
 
-    const applied = await ensureDefaultShortcuts();
+    const states = await readActualShortcuts();
 
-    expect(applied).toEqual(['open_side_panel', '_execute_action']);
-    expect(update).toHaveBeenCalledWith({
-      name: 'open_side_panel',
-      shortcut: expect.stringMatching(/^(Alt\+Shift\+B|Command\+Shift\+B)$/),
-    });
-  });
-
-  it('用户已设过键位的命令绝不被覆盖', async () => {
-    const { update } = stubCommands([
-      { name: 'open_side_panel', shortcut: 'Alt+Shift+K' },
-      { name: '_execute_action', shortcut: '' },
+    expect(states).toEqual([
+      { name: 'open_side_panel_v2', shortcut: 'Alt+Shift+B' },
+      { name: '_execute_action', shortcut: 'Ctrl+Shift+Y' },
     ]);
-
-    await ensureDefaultShortcuts();
-
-    // 只有空着的那个被写
-    expect(update).toHaveBeenCalledTimes(1);
-    expect(update).toHaveBeenCalledWith({ name: '_execute_action', shortcut: expect.any(String) });
-    // 用户的 Alt+Shift+K 原样保留
-    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'open_side_panel' }));
   });
 
-  it('未在默认表里的命令不动', async () => {
-    const { update } = stubCommands([{ name: 'some_other_command', shortcut: '' }]);
+  it('未分配键位的命令返回空串（不是省略该命令）', async () => {
+    stubCommands([{ name: 'open_side_panel_v2', shortcut: '' }]);
 
-    const applied = await ensureDefaultShortcuts();
+    const states = await readActualShortcuts();
 
-    expect(applied).toEqual([]);
-    expect(update).not.toHaveBeenCalled();
+    expect(states).toEqual([{ name: 'open_side_panel_v2', shortcut: '' }]);
+    expect(shortcutOf(states, 'open_side_panel_v2')).toBe('');
   });
 
-  it('幂等：重复调用不会重复写已填好的命令', async () => {
-    const { update } = stubCommands([
-      { name: 'open_side_panel', shortcut: '' },
-      { name: '_execute_action', shortcut: '' },
-    ]);
+  it('跳过没有 name 的脏数据', async () => {
+    stubCommands([{ shortcut: 'Alt+X' }, { name: 'open_side_panel_v2', shortcut: 'Alt+Shift+B' }]);
 
-    const first = await ensureDefaultShortcuts();
-    expect(first).toHaveLength(2);
-    expect(update).toHaveBeenCalledTimes(2);
+    const states = await readActualShortcuts();
 
-    // 第二次：两条都已有键位 → 一次都不该再写
-    const second = await ensureDefaultShortcuts();
-    expect(second).toEqual([]);
-    expect(update).toHaveBeenCalledTimes(2);
+    expect(states).toHaveLength(1);
+    expect(states[0]!.name).toBe('open_side_panel_v2');
   });
 
-  it('首次失败后再次调用仍会重试（不被一次性标记挡住）', async () => {
-    const commands: FakeCommand[] = [{ name: 'open_side_panel', shortcut: '' }];
-    const getAll = vi.fn(async () => commands);
-    // 第一次失败（模拟键位被占）
-    let fail = true;
-    const update = vi.fn(async ({ name, shortcut }: { name: string; shortcut: string }) => {
-      if (fail) throw new Error('conflict');
-      const t = commands.find(c => c.name === name);
-      if (t) t.shortcut = shortcut;
-    });
-    Object.assign(browser.commands, { getAll, update });
+  it('commands API 缺失时返回空数组，不抛错', async () => {
+    Object.assign(browser.commands, { getAll: undefined });
 
-    expect(await ensureDefaultShortcuts()).toEqual([]);
-
-    // 冲突解除后重试应当成功 —— 这正是早先「只跑一次」坏掉的地方
-    fail = false;
-    expect(await ensureDefaultShortcuts()).toEqual(['open_side_panel']);
-    expect(commands[0]!.shortcut).toBeTruthy();
-  });
-
-  it('update 抛错时跳过该命令，不影响其余命令', async () => {
-    const commands: FakeCommand[] = [
-      { name: 'open_side_panel', shortcut: '' },
-      { name: '_execute_action', shortcut: '' },
-    ];
-    const getAll = vi.fn(async () => commands);
-    const update = vi.fn(async ({ name, shortcut }: { name: string; shortcut: string }) => {
-      // 模拟浏览器不允许改 `_execute_action`
-      if (name === '_execute_action') throw new Error('not allowed');
-      const t = commands.find(c => c.name === name);
-      if (t) t.shortcut = shortcut;
-    });
-    Object.assign(browser.commands, { getAll, update });
-
-    const applied = await ensureDefaultShortcuts();
-
-    expect(applied).toEqual(['open_side_panel']);
-  });
-
-  it('commands API 缺失时静默返回空数组', async () => {
-    // 两个来源都没有 update/reset → 判定为不可用
-    Object.assign(browser.commands, { getAll: undefined, update: undefined, reset: undefined });
-    vi.stubGlobal('chrome', undefined);
-
-    await expect(ensureDefaultShortcuts()).resolves.toEqual([]);
-  });
-
-  it('只有 reset 没有 update 时，走 reset 兜底', async () => {
-    const commands: FakeCommand[] = [{ name: 'open_side_panel', shortcut: '' }];
-    const getAll = vi.fn(async () => commands);
-    const update = undefined;
-    const reset = vi.fn(async (name: string) => {
-      const t = commands.find(c => c.name === name);
-      if (t) t.shortcut = 'Alt+Shift+B';
-    });
-    Object.assign(browser.commands, { getAll, update, reset });
-
-    const applied = await ensureDefaultShortcuts();
-
-    expect(applied).toEqual(['open_side_panel']);
-    expect(reset).toHaveBeenCalledWith('open_side_panel');
-    expect(commands[0]!.shortcut).toBe('Alt+Shift+B');
+    await expect(readActualShortcuts()).resolves.toEqual([]);
   });
 });
 
-describe('DEFAULT_COMMAND_SHORTCUTS', () => {
-  it('两个命令各有一套默认键位，且互不冲突', () => {
-    const panel = DEFAULT_COMMAND_SHORTCUTS.open_side_panel!;
+describe('shortcutOf', () => {
+  it('命中返回键位，未命中返回空串', () => {
+    const states = [{ name: 'a', shortcut: 'Alt+1' }];
+    expect(shortcutOf(states, 'a')).toBe('Alt+1');
+    expect(shortcutOf(states, 'b')).toBe('');
+  });
+});
+
+describe('默认键位表', () => {
+  it('侧边栏命令名必须是新的（_v2）—— 沿用旧名 Chromium 不会重新应用 suggested_key', () => {
+    expect(SIDE_PANEL_COMMAND).toBe('open_side_panel_v2');
+    expect(SIDE_PANEL_COMMAND).not.toBe('open_side_panel');
+  });
+
+  it('侧边栏默认键位不是 Alt+B（本机打包版 FavsHub 2.1.1 已占用且 was_assigned:true）', () => {
+    expect(DEFAULT_COMMAND_SHORTCUTS[SIDE_PANEL_COMMAND]?.default).not.toBe('Alt+B');
+  });
+
+  it('两个命令的默认键位互不冲突（default 与 mac 各自都不同）', () => {
+    const panel = DEFAULT_COMMAND_SHORTCUTS[SIDE_PANEL_COMMAND]!;
     const activate = DEFAULT_COMMAND_SHORTCUTS._execute_action!;
     expect(panel.default).not.toBe(activate.default);
     expect(panel.mac).not.toBe(activate.mac);
   });
 
-  it('侧边栏默认键位不是 Alt+B（会与本机其他扩展/旧版打包 FavsHub 撞车）', () => {
-    expect(DEFAULT_COMMAND_SHORTCUTS.open_side_panel?.default).not.toBe('Alt+B');
+  it('每个默认键位都含 Ctrl/Alt/Command 修饰键（Shift 单独不算合法加速键）', () => {
+    for (const preset of Object.values(DEFAULT_COMMAND_SHORTCUTS)) {
+      for (const combo of [preset.default, preset.mac].filter(Boolean) as string[]) {
+        expect(combo).toMatch(/(Ctrl|Alt|Command)\+/);
+      }
+    }
   });
 });

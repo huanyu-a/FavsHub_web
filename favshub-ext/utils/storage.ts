@@ -47,26 +47,3 @@ export const lastSyncTimestampStorage = storage.defineItem<number>('local:LAST_S
 export const enableFloatingBallStorage = storage.defineItem<boolean>('local:ENABLE_FLOATING_BALL', {
   fallback: true,
 });
-
-/**
- * 上一次快捷键自动注册的结果。
- *
- * 存在的理由：`commands.update()` 失败是**静默**的（浏览器只抛错，不告诉用户）。
- * 用户看到「未设置」时无从判断是「没跑」还是「跑了但被拒」——
- * 这正是本问题反复几轮才定位到的原因。把结果落盘并在设置页显示，
- * 让「没注册」变成一条可读的原因。
- */
-export interface ShortcutSyncResult {
-  /** 上次尝试时间（毫秒） */
-  at: number;
-  /** 成功写入的命令 */
-  applied: string[];
-  /** 被拒绝的命令及原因 */
-  failed: { name: string; shortcut: string; error: string }[];
-  /** 当前从浏览器读回的键位快照 */
-  current: { name: string; shortcut: string }[];
-}
-
-export const shortcutSyncResultStorage = storage.defineItem<ShortcutSyncResult | null>('local:SHORTCUT_SYNC_RESULT', {
-  fallback: null,
-});

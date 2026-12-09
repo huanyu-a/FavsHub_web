@@ -2,7 +2,7 @@ import { request } from '@/utils/request';
 import { tokenStorage, baseUrlStorage, languageStorage } from '@/utils/storage';
 import { isSafeUrl } from '@/utils/safe-url';
 import { currentLanguage, translateWith, tr } from '@/utils/server-errors';
-import { ensureDefaultShortcuts } from '@/utils/shortcuts';
+import { SIDE_PANEL_COMMAND } from '@/utils/shortcuts';
 
 interface FavsHubFolder {
   id: number;
@@ -258,7 +258,6 @@ export default defineBackground(() => {
 
   // Service Worker 每次启动兜一次快捷键（内部有一次性标记，已初始化过则直接返回）。
   // 浏览器重启/扩展重载后快捷键偶有丢失，这条兜底保证「默认键位」能补回来。
-  void ensureDefaultShortcuts();
 
   tokenStorage.watch(() => {
     rebuildContextMenus();
@@ -272,14 +271,13 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
     rebuildContextMenus();
     setupSidePanel();
-    // 安装/更新时把「未设置」的快捷键填成默认值。
-    // manifest 的 suggested_key 只是建议，浏览器不会自动注册（见 utils/shortcuts.ts）。
-    void ensureDefaultShortcuts();
   });
 
   // ===== 快捷键打开侧边栏 =====
+  // 命令名带 `_v2`：Chromium 只在命令「首次出现」时应用 manifest 的 suggested_key，
+  // 沿用旧名改键位不会生效（2026-12-09 实测，见 utils/shortcuts.ts 的说明）。
   browser.commands.onCommand.addListener((command) => {
-    if (command === 'open_side_panel') {
+    if (command === SIDE_PANEL_COMMAND) {
       (browser.sidePanel.open as any)({}).catch(() => {});
     }
   });
@@ -323,9 +321,12 @@ export default defineBackground(() => {
         return true;
 
       // 快捷键 API 能力探测：把「浏览器到底提供哪些方法」如实回传给设置页。
-      // 背景：`commands.update` 在不同浏览器/版本上可用性不一致，
-      // 而它的失败是静默的 —— 没有这个探测就只能看到「未设置」而无从判断原因
-      //（2026-12-09 实测踩坑）。
+      // 快捷键 API 能力探测：如实回传浏览器提供了哪些 commands 方法。
+      //
+      // 就是靠它定论的：Edge 158 的 `chrome.commands` 与 `browser.commands`
+      // **都只有 `getAll`** —— Chromium 从不实现 `update`/`reset`（Firefox 专有），
+      // 所以「扩展自行注册快捷键」在 Chromium 上不可能（2026-12-09）。
+      // 留着它是为了将来换浏览器/版本时能一眼复验，别再走回头路。
       case 'probeCommandsApi': {
         const cmds = (globalThis as any).chrome?.commands;
         const b = (globalThis as any).browser?.commands;

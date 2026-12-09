@@ -19,16 +19,18 @@ export default defineConfig({
       default_path: 'popup.html',
     },
     commands: {
-      open_side_panel: {
-        // 不用 Alt+B：旧版打包 FavsHub v2.1.1 同样建议 Alt+B，
-        // 两个扩展撞键位时浏览器判定冲突 → 双双「未设置」（2026-12-09 实测）。
+      // ⚠️ 命令名必须是**新的**（`_v2`）：
+      // Chromium 只在「命令首次出现」时应用 suggested_key。旧名 `open_side_panel`
+      // 早已存在于历史版本，改它的 suggested_key 浏览器不会重新应用
+      // （2026-12-09 实测：Edge Secure Preferences 里 `_execute_action` 是新增命令
+      //   → was_assigned:true；旧名 open_side_panel 改了键位 → 仍无 was_assigned）。
+      open_side_panel_v2: {
         suggested_key: { default: 'Alt+Shift+B', mac: 'Command+Shift+B' },
         description: '打开侧边栏',
       },
       // 「激活扩展」是浏览器为 action 自动生成的命令（快捷键页显示为
-      // "Activate the extension"）。它**可以**在这里声明建议键 ——
-      // 不声明的话该命令永远显示「未设置」。名称 `_execute_action` 是保留名
-      // （只能绑到 action 本身），但声明它的键位是允许的。
+      // "Activate the extension"）。声明它的键位是允许的，且因为是新增命令，
+      // 浏览器会应用建议键（实测 was_assigned:true）。
       _execute_action: {
         suggested_key: { default: 'Ctrl+Shift+Y', mac: 'Command+Shift+Y' },
       },
