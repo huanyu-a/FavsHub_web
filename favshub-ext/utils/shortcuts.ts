@@ -1,5 +1,3 @@
-import { shortcutsInitializedStorage } from '@/utils/storage';
-
 /**
  * 快捷键兜底注册。
  *
@@ -74,14 +72,24 @@ function isMac(): boolean {
 }
 
 /**
- * 一次性为「尚未设置」的命令填入默认快捷键。
+ * 为「当前为空」的命令填入默认快捷键。
  *
- * @returns 被成功写入的命令名列表（便于日志/测试）
+ * ## 为什么不再「只跑一次」
+ *
+ * 早先版本用一个 `SHORTCUTS_INITIALIZED` 标记保证只执行一次，结果适得其反：
+ * 第一次运行时用的还是撞车的旧键位，`commands.update()` 失败、只写上了
+ * `_execute_action`，却照样把标记置成 true —— 之后换成 `Alt+Shift+B` 也再不会重试，
+ * 用户界面永远停在「未设置」（2026-12-09 实测）。
+ *
+ * 正确的不变量是「**只填空位，不覆盖已设**」，这一条本身就足以保护用户偏好。
+ * 因此每次调用都可以安全执行（幂等），不需要额外的一次性锁：
+ *
+ *   - 已设置（含用户自定义）→ `continue`，一个都不动；
+ *   - 仍为空 → 尝试填默认值，失败也无害，下次再来。
+ *
+ * @returns 本次被成功写入的命令名列表（便于日志/测试/设置页反馈）
  */
 export async function ensureDefaultShortcuts(): Promise<string[]> {
-  // 已初始化过 → 用户可能自己改过快捷键，绝不覆盖
-  if (await shortcutsInitializedStorage.getValue()) return [];
-
   const applied: string[] = [];
   const api = commandsApi();
 
@@ -91,7 +99,7 @@ export async function ensureDefaultShortcuts(): Promise<string[]> {
       for (const cmd of commands) {
         const name = cmd.name;
         if (!name) continue;
-        // 用户已经设过 → 不动
+        // 只要已经有键位（浏览器填的或用户自定义的）→ 一律不动
         if (cmd.shortcut) continue;
         const preset = DEFAULT_COMMAND_SHORTCUTS[name];
         if (!preset) continue;
@@ -109,15 +117,5 @@ export async function ensureDefaultShortcuts(): Promise<string[]> {
     }
   }
 
-  // 标记已初始化：即使本次什么都没写上，也别在每次启动时反复尝试
-  await shortcutsInitializedStorage.setValue(true);
   return applied;
-}
-
-/**
- * 重置「已初始化」标记 —— 供设置页「恢复默认快捷键」使用。
- * 重置后立刻再调 `ensureDefaultShortcuts()` 会把空着的命令重新填上默认值。
- */
-export async function resetShortcutsInitialized(): Promise<void> {
-  await shortcutsInitializedStorage.setValue(false);
 }

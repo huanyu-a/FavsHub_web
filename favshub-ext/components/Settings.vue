@@ -5,7 +5,7 @@ import PageTitle from '@/components/title.vue';
 import { baseUrlStorage, tokenStorage, userInfoStorage, enableFloatingBallStorage, languageStorage, type AppLanguage } from '@/utils/storage';
 import { request } from '@/utils/request';
 import { currentLanguage } from '@/utils/server-errors';
-import { ensureDefaultShortcuts, resetShortcutsInitialized, DEFAULT_COMMAND_SHORTCUTS } from '@/utils/shortcuts';
+import { ensureDefaultShortcuts, DEFAULT_COMMAND_SHORTCUTS } from '@/utils/shortcuts';
 import { t, setLocale } from '@/i18n';
 
 const message = useMessage();
@@ -239,19 +239,18 @@ async function loadShortcuts() {
 /**
  * 恢复默认快捷键。
  *
- * 重置一次性标记后再跑一遍注册逻辑 —— 只会填「当前为空」的命令，
- * 用户自己设过的键位仍然不动（与 background 的自动注册同一份守卫）。
+ * `ensureDefaultShortcuts()` 本身幂等且只填空位，所以这里直接重跑即可：
+ * 空着的命令会被填上默认键位，用户已自定义的仍然不动。
  */
 async function handleRestoreShortcuts() {
   isRestoringShortcuts.value = true;
   try {
-    await resetShortcutsInitialized();
     const applied = await ensureDefaultShortcuts();
     await loadShortcuts();
     if (applied.length > 0) {
       message.success(t('ui.settings.shortcut_restored'));
     } else {
-      // 全都没写上：多半是键位被别的扩展占了，或浏览器不允许改 `_execute_action`
+      // 全都没写上：多半是键位被别的扩展占了，或浏览器不允许改
       message.warning(t('ui.settings.shortcut_no_change'));
     }
   } finally {
