@@ -343,6 +343,7 @@ export default{
     'ui.settings.shortcut_unset': 'Not set',
     'ui.settings.shortcut_restore': 'Restore default shortcuts',
     'ui.settings.shortcut_restored': 'Default shortcuts restored',
+    'ui.settings.shortcut_probe': 'Probe browser shortcut API',
     'ui.settings.shortcut_failed_hint': 'These shortcuts were rejected by the browser (possibly taken by another extension):',
     'ui.settings.shortcut_no_change': 'Defaults could not be written (maybe a conflict with another extension) — set them manually on the browser extension page',
     'ui.settings.logged_out': 'Signed out',

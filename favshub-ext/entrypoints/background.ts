@@ -322,6 +322,23 @@ export default defineBackground(() => {
         sendResponse({ connected: true });
         return true;
 
+      // 快捷键 API 能力探测：把「浏览器到底提供哪些方法」如实回传给设置页。
+      // 背景：`commands.update` 在不同浏览器/版本上可用性不一致，
+      // 而它的失败是静默的 —— 没有这个探测就只能看到「未设置」而无从判断原因
+      //（2026-12-09 实测踩坑）。
+      case 'probeCommandsApi': {
+        const cmds = (globalThis as any).chrome?.commands;
+        const b = (globalThis as any).browser?.commands;
+        sendResponse({
+          chromeCommands: cmds ? Object.keys(cmds).filter(k => typeof (cmds as any)[k] === 'function') : null,
+          browserCommands: b ? Object.keys(b).filter(k => typeof (b as any)[k] === 'function') : null,
+          hasChrome: !!cmds,
+          hasBrowser: !!b,
+          ua: navigator.userAgent,
+        });
+        return true;
+      }
+
       case 'proxyFetch': {
         // 允许 content script 通过 background 发起请求（绕过 CORS / Mixed Content）
         // 安全限制：仅允许 http/https 协议，且仅允许请求已配置的服务器地址

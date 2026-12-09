@@ -247,6 +247,23 @@ async function loadShortcuts() {
 const failedShortcuts = computed(() => syncResult.value?.failed ?? []);
 
 /**
+ * 探测浏览器实际提供的 commands API 方法。
+ *
+ * `commands.update` 的可用性因浏览器/版本而异，且失败是静默的。
+ * 直接把运行时真相读出来，比猜靠谱（2026-12-09 连续几版「构建通过但没注册」）。
+ */
+const apiProbe = ref<Record<string, unknown> | null>(null);
+
+async function handleProbeApi() {
+  try {
+    const res = await browser.runtime.sendMessage({ action: 'probeCommandsApi' });
+    apiProbe.value = res as Record<string, unknown>;
+  } catch (error) {
+    apiProbe.value = { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
  * 恢复默认快捷键。
  *
  * `ensureDefaultShortcuts()` 本身幂等且只填空位，所以这里直接重跑即可：
@@ -376,6 +393,10 @@ onMounted(() => {
             <n-button :loading="isRestoringShortcuts" block secondary type="primary" @click="handleRestoreShortcuts">
               {{ t('ui.settings.shortcut_restore') }}
             </n-button>
+            <n-button block quaternary @click="handleProbeApi">
+              {{ t('ui.settings.shortcut_probe') }}
+            </n-button>
+            <pre v-if="apiProbe" class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-stone-100 p-2 text-[10px] leading-4 text-stone-600">{{ JSON.stringify(apiProbe, null, 2) }}</pre>
           </div>
         </section>
 

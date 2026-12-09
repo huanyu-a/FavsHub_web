@@ -57,15 +57,44 @@ interface CommandInfo {
  * （它跟的是 webextension-polyfill，`update` 不在其类型面内）。
  * 这里局部声明一个窄类型，避免 `any` 逃逸到调用方。
  */
-interface CommandsWithUpdate {
+interface CommandsApi {
   getAll: () => Promise<CommandInfo[]>;
-  update: (details: { name: string; shortcut: string }) => Promise<void>;
+  /** Chrome 110+ / Edge 提供；老浏览器没有 */
+  update?: (details: { name: string; shortcut: string }) => Promise<void>;
+  /** 把命令重置回 manifest 声明的 suggested_key（同样非所有版本都有） */
+  reset?: (name: string) => Promise<void>;
 }
 
-function commandsApi(): CommandsWithUpdate | null {
-  const api = browser.commands as unknown as Partial<CommandsWithUpdate> | undefined;
-  if (!api?.getAll || !api?.update) return null;
-  return api as CommandsWithUpdate;
+/**
+ * 取 commands API。
+ *
+ * ⚠️ 必须**同时看三个来源**：
+ *   1. WXT 导入的 `browser`（`#imports`）—— 生产与测试都用它；
+ *   2. `globalThis.chrome` —— Chromium 原生命名空间，`commands.update` 只保证在这里；
+ *   3. `globalThis.browser` —— Firefox / polyfill 环境。
+ *
+ * 早先只查 `browser.commands` 且要求 `update` 存在 → 直接返回 null →
+ * 永远报「commands API unavailable」（2026-12-09 实测）。WXT 的类型定义里
+ * 根本没有 `commands.update`，所以「类型里没有」≠「运行时没有」。
+ */
+function commandsApi(): (CommandsApi & { source: string }) | null {
+  const candidates: [string, unknown][] = [
+    ['wxt-browser', (browser as any)?.commands],
+    ['chrome', (globalThis as any).chrome?.commands],
+    ['global-browser', (globalThis as any).browser?.commands],
+  ];
+  for (const [source, raw] of candidates) {
+    const api = raw as Partial<CommandsApi> | undefined;
+    if (!api?.getAll) continue;
+    if (!api.update && !api.reset) continue;
+    return {
+      getAll: api.getAll.bind(api),
+      update: api.update?.bind(api),
+      reset: api.reset?.bind(api),
+      source,
+    };
+  }
+  return null;
 }
 
 function isMac(): boolean {
@@ -114,7 +143,16 @@ export async function ensureDefaultShortcuts(): Promise<string[]> {
 
         const shortcut = isMac() ? (preset.mac ?? preset.default) : preset.default;
         try {
-          await api.update({ name, shortcut });
+          if (api.update) {
+            await api.update({ name, shortcut });
+          } else if (api.reset) {
+            // 没有 update 时用 reset：把命令重置回 manifest 声明的 suggested_key。
+            // 这条路能绕开「浏览器只在首次安装时应用建议键」的限制，
+            // 但要求 manifest 里的 suggested_key 就是我们要的键位。
+            await api.reset(name);
+          } else {
+            throw new Error('neither update nor reset available');
+          }
           applied.push(name);
         } catch (error) {
           // 浏览器拒绝写入（键位被其他扩展占用、或该命令不许改）→ 记下原因
@@ -125,7 +163,7 @@ export async function ensureDefaultShortcuts(): Promise<string[]> {
       failed.push({ name: '*', shortcut: '', error: error instanceof Error ? error.message : String(error) });
     }
   } else {
-    failed.push({ name: '*', shortcut: '', error: 'commands API unavailable' });
+    failed.push({ name: '*', shortcut: '', error: 'commands API unavailable (no update/reset)' });
   }
 
   // 落盘结果供设置页显示 —— 静默失败是本问题最难查的地方，必须留痕

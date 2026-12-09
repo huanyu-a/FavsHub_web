@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { browser } from '#imports';
 
 /**
  * `utils/shortcuts.ts` 的自动注册契约。
@@ -20,18 +21,33 @@ const { ensureDefaultShortcuts, DEFAULT_COMMAND_SHORTCUTS } = await import('@/ut
 function stubCommands(commands: FakeCommand[]): {
   getAll: ReturnType<typeof vi.fn>;
   update: ReturnType<typeof vi.fn>;
+  reset: ReturnType<typeof vi.fn>;
 } {
   const getAll = vi.fn(async () => commands);
   const update = vi.fn(async ({ name, shortcut }: { name: string; shortcut: string }) => {
     const target = commands.find(c => c.name === name);
     if (target) target.shortcut = shortcut;
   });
-  Object.assign(browser.commands, { getAll, update });
-  return { getAll, update };
+  const reset = vi.fn(async (name: string) => {
+    const target = commands.find(c => c.name === name);
+    if (target) target.shortcut = DEFAULT_COMMAND_SHORTCUTS[name]?.default || '';
+  });
+  Object.assign(browser.commands, { getAll, update, reset });
+  return { getAll, update, reset };
 }
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  // Object.assign 是累加的：上一用例把 getAll/update 置 undefined 会残留，
+  // 这里先把 commands 整体清掉，保证每个用例从干净状态开始。
+  Object.assign(browser.commands, {
+    getAll: undefined,
+    update: undefined,
+    reset: undefined,
+  });
+  // 隔离 chrome 全局：commandsApi() 会先看 chrome.commands 再看 browser.commands，
+  // 测试里只 mock browser.commands，必须确保 chrome 那条路不抢先命中。
+  vi.stubGlobal('chrome', undefined);
 });
 
 describe('ensureDefaultShortcuts', () => {
@@ -130,9 +146,28 @@ describe('ensureDefaultShortcuts', () => {
   });
 
   it('commands API 缺失时静默返回空数组', async () => {
-    Object.assign(browser.commands, { getAll: undefined, update: undefined });
+    // 两个来源都没有 update/reset → 判定为不可用
+    Object.assign(browser.commands, { getAll: undefined, update: undefined, reset: undefined });
+    vi.stubGlobal('chrome', undefined);
 
     await expect(ensureDefaultShortcuts()).resolves.toEqual([]);
+  });
+
+  it('只有 reset 没有 update 时，走 reset 兜底', async () => {
+    const commands: FakeCommand[] = [{ name: 'open_side_panel', shortcut: '' }];
+    const getAll = vi.fn(async () => commands);
+    const update = undefined;
+    const reset = vi.fn(async (name: string) => {
+      const t = commands.find(c => c.name === name);
+      if (t) t.shortcut = 'Alt+Shift+B';
+    });
+    Object.assign(browser.commands, { getAll, update, reset });
+
+    const applied = await ensureDefaultShortcuts();
+
+    expect(applied).toEqual(['open_side_panel']);
+    expect(reset).toHaveBeenCalledWith('open_side_panel');
+    expect(commands[0]!.shortcut).toBe('Alt+Shift+B');
   });
 });
 
