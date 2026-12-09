@@ -2,6 +2,7 @@ import { request } from '@/utils/request';
 import { tokenStorage, baseUrlStorage, languageStorage } from '@/utils/storage';
 import { isSafeUrl } from '@/utils/safe-url';
 import { currentLanguage, translateWith, tr } from '@/utils/server-errors';
+import { ensureDefaultShortcuts } from '@/utils/shortcuts';
 
 interface FavsHubFolder {
   id: number;
@@ -255,6 +256,10 @@ export default defineBackground(() => {
   // baseUrl 变化时重新配置
   baseUrlStorage.watch(() => setupSidePanel());
 
+  // Service Worker 每次启动兜一次快捷键（内部有一次性标记，已初始化过则直接返回）。
+  // 浏览器重启/扩展重载后快捷键偶有丢失，这条兜底保证「默认键位」能补回来。
+  void ensureDefaultShortcuts();
+
   tokenStorage.watch(() => {
     rebuildContextMenus();
   });
@@ -267,6 +272,9 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
     rebuildContextMenus();
     setupSidePanel();
+    // 安装/更新时把「未设置」的快捷键填成默认值。
+    // manifest 的 suggested_key 只是建议，浏览器不会自动注册（见 utils/shortcuts.ts）。
+    void ensureDefaultShortcuts();
   });
 
   // ===== 快捷键打开侧边栏 =====

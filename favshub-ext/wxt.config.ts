@@ -20,8 +20,17 @@ export default defineConfig({
     },
     commands: {
       open_side_panel: {
-        suggested_key: { default: 'Alt+B', mac: 'Command+B' },
+        // 不用 Alt+B：旧版打包 FavsHub v2.1.1 同样建议 Alt+B，
+        // 两个扩展撞键位时浏览器判定冲突 → 双双「未设置」（2026-12-09 实测）。
+        suggested_key: { default: 'Alt+Shift+B', mac: 'Command+Shift+B' },
         description: '打开侧边栏',
+      },
+      // 「激活扩展」是浏览器为 action 自动生成的命令（快捷键页显示为
+      // "Activate the extension"）。它**可以**在这里声明建议键 ——
+      // 不声明的话该命令永远显示「未设置」。名称 `_execute_action` 是保留名
+      // （只能绑到 action 本身），但声明它的键位是允许的。
+      _execute_action: {
+        suggested_key: { default: 'Ctrl+Shift+Y', mac: 'Command+Shift+Y' },
       },
     },
   },

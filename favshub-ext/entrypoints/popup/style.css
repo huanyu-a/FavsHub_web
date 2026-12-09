@@ -114,6 +114,23 @@ select {
   color: var(--fh-primary-hover);
 }
 
+/* 快捷键键位徽标（设置页） */
+.fh-kbd-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid var(--fh-border);
+  border-radius: 7px;
+  background: var(--fh-surface-soft);
+  color: var(--fh-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
 /* Naive UI 的细节与全站一致：暖白输入面、柔和边框、翡翠绿焦点。 */
 .n-input,
 .n-base-selection {

@@ -5,6 +5,7 @@ import PageTitle from '@/components/title.vue';
 import { baseUrlStorage, tokenStorage, userInfoStorage, enableFloatingBallStorage, languageStorage, type AppLanguage } from '@/utils/storage';
 import { request } from '@/utils/request';
 import { currentLanguage } from '@/utils/server-errors';
+import { ensureDefaultShortcuts, resetShortcutsInitialized, DEFAULT_COMMAND_SHORTCUTS } from '@/utils/shortcuts';
 import { t, setLocale } from '@/i18n';
 
 const message = useMessage();
@@ -217,8 +218,54 @@ async function handleLogout() {
   message.success(t('ui.settings.logged_out'));
 }
 
+// ── 快捷键 ──────────────────────────────────────────────────────
+// 浏览器把快捷键存在它自己的配置里，只有 `commands.getAll()` 能读到真实值
+const shortcutOpenPanel = ref('');
+const shortcutActivate = ref('');
+const isRestoringShortcuts = ref(false);
+
+async function loadShortcuts() {
+  try {
+    const commands = (await browser.commands.getAll()) as Array<{ name?: string; shortcut?: string }>;
+    const find = (name: string) => commands.find(c => c.name === name)?.shortcut || '';
+    shortcutOpenPanel.value = find('open_side_panel');
+    shortcutActivate.value = find('_execute_action');
+  } catch {
+    shortcutOpenPanel.value = '';
+    shortcutActivate.value = '';
+  }
+}
+
+/**
+ * 恢复默认快捷键。
+ *
+ * 重置一次性标记后再跑一遍注册逻辑 —— 只会填「当前为空」的命令，
+ * 用户自己设过的键位仍然不动（与 background 的自动注册同一份守卫）。
+ */
+async function handleRestoreShortcuts() {
+  isRestoringShortcuts.value = true;
+  try {
+    await resetShortcutsInitialized();
+    const applied = await ensureDefaultShortcuts();
+    await loadShortcuts();
+    if (applied.length > 0) {
+      message.success(t('ui.settings.shortcut_restored'));
+    } else {
+      // 全都没写上：多半是键位被别的扩展占了，或浏览器不允许改 `_execute_action`
+      message.warning(t('ui.settings.shortcut_no_change'));
+    }
+  } finally {
+    isRestoringShortcuts.value = false;
+  }
+}
+
+/** 展示用的默认键位文案（未设置时提示用户默认是什么） */
+const defaultPanelHint = computed(() => DEFAULT_COMMAND_SHORTCUTS.open_side_panel?.default || '');
+const defaultActivateHint = computed(() => DEFAULT_COMMAND_SHORTCUTS._execute_action?.default || '');
+
 onMounted(() => {
   void loadSavedConfig();
+  void loadShortcuts();
 });
 </script>
 
@@ -289,6 +336,32 @@ onMounted(() => {
               <p class="mt-1 text-xs text-stone-500">{{ t('ui.settings.floating_ball_desc') }}</p>
             </div>
             <n-switch :value="floatingBallEnabled" @update:value="handleToggleFloatingBall" />
+          </div>
+        </section>
+
+        <!-- 快捷键设置 -->
+        <section class="fh-surface-card p-4">
+          <div class="mb-3">
+            <h2 class="text-sm font-semibold text-stone-900">{{ t('ui.settings.shortcuts_section') }}</h2>
+            <p class="mt-1 text-xs text-stone-500">{{ t('ui.settings.shortcuts_desc') }}</p>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-xs font-medium text-stone-700">{{ t('ui.settings.shortcut_open_panel') }}</span>
+              <span class="fh-kbd-badge">{{ shortcutOpenPanel || t('ui.settings.shortcut_unset') }}</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-xs font-medium text-stone-700">{{ t('ui.settings.shortcut_activate') }}</span>
+              <span class="fh-kbd-badge">{{ shortcutActivate || t('ui.settings.shortcut_unset') }}</span>
+            </div>
+            <p v-if="!shortcutOpenPanel || !shortcutActivate" class="text-[11px] leading-5 text-stone-500">
+              默认：{{ t('ui.settings.shortcut_open_panel') }} {{ defaultPanelHint }} ·
+              {{ t('ui.settings.shortcut_activate') }} {{ defaultActivateHint }}
+            </p>
+            <n-button :loading="isRestoringShortcuts" block secondary type="primary" @click="handleRestoreShortcuts">
+              {{ t('ui.settings.shortcut_restore') }}
+            </n-button>
           </div>
         </section>
 
