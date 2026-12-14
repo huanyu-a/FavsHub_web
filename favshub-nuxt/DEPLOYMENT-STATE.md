@@ -1,4 +1,6 @@
-**最后更新：2026-12-08（第 46 次修订：1.0.124 搜索引擎设置对齐 PC 端 —— ①「管理」按钮由「跳转 /admin/search-engines」改为**前端弹窗**（复用 PC 端 `SearchBar.vue` 的 `.engine-dialog-*` 全局样式与同一套焦点陷阱/Esc 关闭逻辑，勾选写回 `PUT /api/admin/search-engines/:id {is_default}`，非管理员守卫与失败回滚同 PC 端）；②引擎下拉只展示**后台勾选为默认的引擎**（`searchEngineStore.defaultEngines`，即 `is_default=1`），与 PC 端 `pages/index.vue` 的传参口径一致 —— 此前错误地展示了全量 29 个。CI 全绿 + 生产实测通过。）**
+**最后更新：2026-12-14（第 47 次修订：1.0.126 后台「已下架」并入「已失效」—— 用户反馈「待核验」修好后发现下架条目在「全部」里看不到、误操作下架后找不回。根因是 `state='offline'` 不属于任何 lifecycle 档（队列要求 live、失效面板只认 deleted/invalid/expired），下架即失踪；生产当时积了 12 条这种不可达行。按用户要求**不单开「已下架」字段**，改为并入「判定失效」档显示，并让「撤销失效」同时把 state 拉回 published（否则只清 invalid_at 对下架行是空操作，误下架永远救不回）。**已发版 1.0.126 并部署**。同时发现一处**既有数据损坏**：`ai_audit_logs` 表两页 btree 损坏（见下方专门一节），损坏至少回溯到 2026-12-08，站点运行不受影响，待用户决定是否重建该表。）**
+
+上一轮第 46 次修订：1.0.124 搜索引擎设置对齐 PC 端 —— ①「管理」按钮由「跳转 /admin/search-engines」改为**前端弹窗**（复用 PC 端 `SearchBar.vue` 的 `.engine-dialog-*` 全局样式与同一套焦点陷阱/Esc 关闭逻辑，勾选写回 `PUT /api/admin/search-engines/:id {is_default}`，非管理员守卫与失败回滚同 PC 端）；②引擎下拉只展示**后台勾选为默认的引擎**（`searchEngineStore.defaultEngines`，即 `is_default=1`），与 PC 端 `pages/index.vue` 的传参口径一致 —— 此前错误地展示了全量 29 个。CI 全绿 + 生产实测通过。）**
 
 上一轮第 45 次修订：1.0.123 搜索体验五项 —— ①搜索引擎切换集成进搜索框（与 PC 端 `SearchBar` 同款：图标按钮嵌在输入框左侧，点击弹出引擎网格），移除原先独立的底部切换栏；②引擎显示改用 `label`（如「百度移动」）而非 `name` 字段名（如 `baidu_m`）；③浏览器历史与站内书签参与查询匹配（此前历史只在空查询时出现，一输入就消失；现在按 `chrome.history.search` 带 `text` 请求 + 站内书签本地匹配，并遵守设置的 `showHistorySuggestions`/`showBookmarkSuggestions` 开关）；④搜索结果、浏览器历史、书签建议全部显示真实 favicon（走同源 `/api/favicon?domain=` 代理，失败回退类型图标）；⑤修复引擎网格列宽不均导致「百度移动」竖排单字（`repeat(auto-fill, minmax(84px,1fr))` + 标签单行省略）。CI 全绿 + 生产实测通过。）**
 
@@ -17,6 +19,62 @@
 > 教训：在既有 `v-if / v-else-if / v-else` 链中间插入新的独立 `v-if`，会把后续 `else` 链的归属改写到新分支上。插入展示型工具条后必须逐态实测「有数据 / 空数据 / loading」三种渲染，不能只看空状态与构建通过。
 
 上一轮第 38 次修订：前端 UI 全面改版 —— 11 套主题归一化（暖白默认 #F8F7F4）、语义令牌补齐、全局焦点/选区/减弱动画无障碍、紧凑页脚 + 公众号方形二维码（PC 128px/移动 140px）、书签网格舒适/紧凑密度切换（localStorage 持久化）、修复 isEmoji 误判 ASCII 数字导致 Remix 图标类名渲染为原文（4 处）、清除 legacy Ant Design 蓝 #1890ff 全部残留（bot/token-deals/guest-reviews）。后台 15 页 + PromptPro 全量浏览器走查通过。无服务端 API/数据库变更，无迁移。**已发版 1.0.104 并部署**：提交 `cab39bb3548bab5004436d5d5e77dea1671bda30`（含功能提交 `39b9826`），CI run `45735900371` 全绿（断言数与技能清单守卫均过），镜像 label `version=1.0.104` 核验后 `up -d`；回滚锚点 `rollback-20261126-092835`（=1.0.103 镜像 `185887eea2e9`）。部署后实测：`Up (healthy)`、`RestartCount=0`、`/api/health` ok、`/` 与 `/tokens` 200、`/skills/favshub-data-ops.json` 的 `site_version=1.0.104`、二维码 `/images/wechat-mp-qr-code.png` 200（77,927B）、CSS 缓存版本 `tokens?v=20261125e / themes?v=20261125d / main-bundle?v=20261125c`。**）**
+
+### 1.0.126：后台「已下架」并入「已失效」（2026-12-14）
+
+**现象**：用户报「已下架通告没有再全部列表显示出来，刚才误操作了一个已下架，找不到了」。
+库里 `state='offline'` 已有 **12 条**，其中一条正是 2 分钟前误点的。
+
+**根因**：`index.get.ts` 的 `lifecyclePreds()` 只有 `deleted / invalid / expired` 三个片段，
+`live` 又只认 `pending/verified/published` —— **`state='offline'` 不落任何桶**。
+审核队列（要求 live）看不到、已失效面板（要求另外三类）也看不到，
+于是「点一下下架，条目当场消失，且没有任何界面能把它找回来」。
+这个 bug 存在已久：每日自动备份从 **2026-12-08** 起就带着这些行，一直没人发现。
+
+**改法**（按用户要求：不单开「已下架」字段，合并显示）：
+
+- `lifecyclePreds.invalid` 改为 `(state='invalid' AND reason<>'expired' OR state='offline')`。
+  **外层括号是必须的** —— 该片段既进 `OR` 链，也会被单独 `AND`，不加括号会把外层 AND 的归属改掉。
+- `classify()` 把 offline 归 `invalid`，且**排在到期判定之前**：下架行若恰好也已到期，
+  SQL 侧 expired 片段要求 `state='invalid'` 不会命中它，此处若先判 `expires_at` 就会各说一套。
+- `counts` / `lifecycle_counts` 不再下发 `offline` 键；前端分档只剩「全部 / 已过期 / 判定失效 / 已删除」。
+- **`restore_invalid` 必须同时把 state 从 offline 拉回 published**（走 `setDealState` 以保留 online 事件）。
+  ⚠️ 这是本次最容易漏的一条：下架行本来就没有 `invalid_at`，旧逻辑会走到
+  「无需撤销失效（该条目未失效）」然后**什么都不做** —— 合并后那条路径是唯一恢复入口，
+  不改等于误下架的通告永远救不回来。
+
+**取舍（未做）**：本次只合并**显示层**，`token_deals.state` 里仍是 `offline`（下架按钮照旧写它）。
+若要把 state 值本身也并成 `invalid`，需要一次数据迁移 + 放开 `SETTABLE_STATES`，
+影响作者自助下架与 `TERMINAL_STATES` 判定，属独立改动，未在本版夹带。
+
+**验证**：`pnpm build` 通过；`admin-invalid-filters` **102/0**（新增反向守卫：
+「判定失效档确认含下架行」「lifecycle_counts 不再下发 offline」「lifecycle=offline 退化为不筛而非空集」
+「已下架+已到期归 invalid 而非 expired」）；`ts:check` 995 具名导入通过；
+生产容器内实测合并口径已随包下发（服务端 chunk 含 `state = 'offline'` 与
+`restoreOffline) setDealState(db, id, "published"`；前端 `label:"已下架"` 出现 0 次）。
+
+### ⚠️ 待处理：`ai_audit_logs` 表 btree 损坏（2026-12-14 发现）
+
+部署 1.0.126 时给线上库做 `.backup` 后跑 `PRAGMA integrity_check`，报：
+
+```
+*** in database main ***
+Tree 1400 page 1400: btreeInitPage() returns error code 11
+Tree 1399 page 1399: btreeInitPage() returns error code 11
+```
+
+- **范围**：`dbstat` 显示两页均属 `ai_audit_logs`（`type=corrupted`）。其余 **40 张表
+  `SELECT COUNT(*)` 全部正常**，`token_deals` / `bookmarks` 等业务表未受影响。
+- **起点**：现存 7 份自动备份（2026-12-08 起）**全部**带同一损坏 → 至少 12-08 之前就已存在，
+  期间站点持续正常服务（说明损坏稳定、未扩散）。
+- **影响**：AI 通道审计日志的**部分读取**会报 `database disk image is malformed`；
+  业务功能、页面、导出均正常。副作用是**每日自动备份在该表上一直是坏的**，
+  即「可用的备份」并不完整。
+- **未动的理由**：修复需重建该表（`CREATE TABLE new` + `INSERT SELECT` + `RENAME`，
+  坏页大概率让 `INSERT SELECT` 失败，最坏要放弃这部分审计历史），属破坏性写操作，
+  必须先得到用户确认；且**修复前应先保住一份原样副本**以便取证。
+- **建议顺序**：`cp` 一份原库 → 尝试 `INSERT SELECT` 抢救可读行 → 失败则重建空表并接受审计历史丢失
+  → `PRAGMA integrity_check` 复验 → 之后确认自动备份恢复为 `ok`。
 
 ### 1.0.104 附注（2026-11-26）
 - 本版为纯展示层发版：前端组件/全局 CSS/主题默认值（`theme-init.ts` / `themeCookie.ts` / `settings.ts`），无 API、schema、鉴权变更；技能包清单 `site_version` 已重生成入库。
