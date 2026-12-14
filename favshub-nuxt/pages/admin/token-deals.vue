@@ -63,7 +63,7 @@
         待核验<span v-if="counts.stale" class="tab-badge">{{ counts.stale }}</span>
       </button>
       <button :class="{ active: tab === 'invalid' }" @click="switchTab('invalid')">
-        已失效 / 下架<span v-if="counts.invalid_total" class="tab-badge">{{ counts.invalid_total }}</span>
+        已失效<span v-if="counts.invalid_total" class="tab-badge">{{ counts.invalid_total }}</span>
       </button>
       <button :class="{ active: tab === 'edits' }" @click="switchTab('edits')">
         修改建议<span v-if="editTotal" class="tab-badge">{{ editTotal }}</span>
@@ -137,10 +137,10 @@
       </div>
     </div>
 
-    <!-- ── 已失效 Tab：被删除 / 判定失效 / 已过期 / 已下架（对外一律不可见，仅管理员可见） ── -->
+    <!-- ── 已失效 Tab：被删除 / 判定失效（含已下架）/ 已过期（对外一律不可见，仅管理员可见） ── -->
     <div v-else-if="tab === 'invalid'" class="card">
       <div class="card-header">
-        <h3>已失效 / 已下架通告</h3>
+        <h3>已失效通告</h3>
         <div style="display: flex; align-items: center; gap: 12px;">
           <div class="lifecycle-filter">
             <button
@@ -270,15 +270,6 @@
               </template>
               <template v-else-if="d.lifecycle === 'invalid'">
                 <button class="btn btn-primary btn-sm" :disabled="lifecycleBusy" @click="restoreItem(d, 'restore_invalid')">撤销失效</button>
-                <button class="btn btn-ghost btn-sm" :disabled="lifecycleBusy" @click="restoreItem(d, 'set_permanent')">设为永久</button>
-                <button class="btn btn-ghost btn-sm" @click="openEdit(d)">编辑</button>
-              </template>
-              <template v-else-if="d.lifecycle === 'offline'">
-                <!-- 「恢复上架」只改 state，**不动 expires_at**。若这条同时也已到期，
-                     改完仍是「已发布但过期」→ 前台照旧不可见。故把续期一并放在这里，
-                     免得管理员先恢复、再回队列里找一次去续期。 -->
-                <button class="btn btn-primary btn-sm" :disabled="lifecycleBusy || submitting" @click="setState(d, 'published')">恢复上架</button>
-                <button class="btn btn-ghost btn-sm" :disabled="lifecycleBusy" @click="restoreItem(d, 'extend')">续期 30 天</button>
                 <button class="btn btn-ghost btn-sm" :disabled="lifecycleBusy" @click="restoreItem(d, 'set_permanent')">设为永久</button>
                 <button class="btn btn-ghost btn-sm" @click="openEdit(d)">编辑</button>
               </template>
@@ -642,8 +633,8 @@ const counts = reactive({
   pending: 0, verified: 0, published: 0, rejected: 0, all: 0,
   /** @deprecated 旧字段名，后端仍返回（= published），保留避免其他引用报错 */
   approved: 0,
-  // 已失效四维（互斥）+ 合计，见 admin/token-deals/index.get.ts
-  expired: 0, invalid: 0, deleted: 0, offline: 0, invalid_total: 0,
+  // 已失效三维（互斥，其中「判定失效」含已下架）+ 合计，见 admin/token-deals/index.get.ts
+  expired: 0, invalid: 0, deleted: 0, invalid_total: 0,
   // 待核验：在架且超过阈值没人工核验（阈值由 deal_verify_stale_days 控制，默认 30 天）
   stale: 0,
 })
@@ -898,23 +889,23 @@ function switchTab(next: 'deals' | 'edits' | 'invalid') {
   else loadDeals()
 }
 
-// ── 已失效面板（被删除 / 判定失效 / 已过期 / 已下架）────────────────
-type LifecycleFilter = 'all' | 'expired' | 'invalid' | 'deleted' | 'offline'
+// ── 已失效面板（被删除 / 判定失效 / 已过期）────────────────
+//
+// ⚠️ 「已下架」**没有独立档位**（2026-12-14 用户要求合并）：`state='offline'` 的行
+// 由服务端并入「判定失效」档一起返回，行内「撤销失效」会把它的 state 拉回 published。
+// 早前它不属于任何档位，下架即失踪；现在合并显示，别再拆出第四个 chip。
+type LifecycleFilter = 'all' | 'expired' | 'invalid' | 'deleted'
 
 const LIFECYCLE_FILTERS: { value: LifecycleFilter; label: string }[] = [
   { value: 'all', label: '全部' },
   { value: 'expired', label: '已过期' },
   { value: 'invalid', label: '判定失效' },
   { value: 'deleted', label: '已删除' },
-  // 2026-12-14 补：`offline`（下架）此前不在任何分档里，于是「点一下下架」
-  // 条目在队列视图（只认在架）与本面板（只认另外三类）都查不到 —— 下架即失踪。
-  { value: 'offline', label: '已下架' },
 ]
 const LIFECYCLE_LABELS: Record<string, string> = {
   expired: '已过期',
   invalid: '判定失效',
   deleted: '已删除',
-  offline: '已下架',
   live: '正常',
 }
 
@@ -943,7 +934,7 @@ const invalidOrigin = ref('')
  * （`Object.keys(INVALID_REASON_LABELS)`）同源，加档位只改那一处。 */
 
 /** 面板分档计数（吃当前业务筛选，不含分档自身）；null = 尚未拿到，回落到全站计数 */
-const invalidCounts = ref<{ all: number; expired: number; invalid: number; deleted: number; offline: number } | null>(null)
+const invalidCounts = ref<{ all: number; expired: number; invalid: number; deleted: number } | null>(null)
 
 /** 失效面板的筛选状态（喂给共用参数构造器） */
 const invalidFilterState = computed<AdminDealFilterState>(() => ({
@@ -965,7 +956,7 @@ const canResetInvalidFilters = computed(() => hasInvalidFilter.value || lifecycl
 
 const invalidEmptyText = computed(() => {
   if (hasInvalidFilter.value) return '没有符合当前筛选条件的条目，可点上方「重置」清空'
-  return lifecycleFilter.value === 'all' ? '暂无已失效 / 已下架通告' : '该分档下暂无条目'
+  return lifecycleFilter.value === 'all' ? '暂无已失效通告' : '该分档下暂无条目'
 })
 
 const invalidTotalPages = computed(() => Math.max(1, Math.ceil(invalidTotal.value / invalidPageSize)))
@@ -982,14 +973,12 @@ function lifecycleCount(v: LifecycleFilter): number {
     if (v === 'all') return c.all
     if (v === 'expired') return c.expired
     if (v === 'invalid') return c.invalid
-    if (v === 'deleted') return c.deleted
-    return c.offline
+    return c.deleted
   }
   if (v === 'all') return counts.invalid_total
   if (v === 'expired') return counts.expired
   if (v === 'invalid') return counts.invalid
-  if (v === 'deleted') return counts.deleted
-  return counts.offline
+  return counts.deleted
 }
 
 function setLifecycleFilter(v: LifecycleFilter) {
@@ -1469,12 +1458,6 @@ onBeforeUnmount(() => {
 .lifecycle-tag.lc-deleted {
   background: var(--neutral-soft);
   color: var(--text-secondary);
-}
-/* 已下架：不是「坏了」也不是「删了」，用中性偏冷的底色与上面三档区分开 */
-.lifecycle-tag.lc-offline {
-  background: var(--surface-sunken);
-  color: var(--text-secondary);
-  border: 1px solid var(--border);
 }
 .card-hint {
   margin: 0 0 12px;

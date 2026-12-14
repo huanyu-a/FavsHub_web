@@ -5,7 +5,9 @@
  *
  *   action:
  *     - restore_delete   撤销软删除（清 deleted_at / deleted_by），条目回到原审核状态
- *     - restore_invalid  撤销「判定失效」（votes / manual / expired），恢复对外展示
+ *     - restore_invalid  撤销「判定失效」（votes / manual / expired），恢复对外展示；
+ *                       **已下架（state='offline'）自 2026-12-14 并入该档**，
+ *                       故此动作同时把 offline 拉回 published（只清 invalid_at 救不回下架行）
  *     - mark_invalid     手动标记失效（reason 缺省为 manual），从公开列表下架
  *     - extend           延长有效期（expires_at = 毫秒时间戳，须晚于当前时间）
  *     - set_permanent    有效期改为永久（expires_at 置 NULL）
@@ -23,6 +25,7 @@ import {
   clearDealInvalid,
   markDealInvalid,
   restoreDeletedDeal,
+  setDealState,
   type InvalidReason,
   INVALID_REASONS,
 } from '../../../../utils/token-deals'
@@ -37,7 +40,7 @@ function fmt(ts: number | null): string {
 }
 
 export default defineEventHandler(async (event) => {
-  requireAdmin(event)
+  const admin = requireAdmin(event)
 
   const { id } = getRouterParams(event)
   const body = await readBody(event).catch(() => ({} as any))
@@ -62,6 +65,7 @@ export default defineEventHandler(async (event) => {
   let nextExpiresAt: number | null | undefined = undefined  // undefined = 不改
   let clearInvalid = false
   let restoreDelete = false
+  let restoreOffline = false
   let markReason: InvalidReason | null = null
 
   if (action === 'restore_delete') {
@@ -79,7 +83,18 @@ export default defineEventHandler(async (event) => {
     if (deal.invalid_at) {
       clearInvalid = true
       changes.push(`撤销失效（原原因：${deal.invalid_reason || 'unknown'}）`)
-    } else {
+    }
+    // 已下架自 2026-12-14 并入「已失效」档（后台不再有独立的「已下架」入口），
+    // 所以「撤销失效」必须同时把 state 从 offline 拉回 published。
+    //
+    // ⚠️ 只清 invalid_at 是不够的：下架行本来就没有 invalid_at（setDealState 对非 invalid
+    // 态会把两者置空），旧逻辑会走到「无需撤销失效（该条目未失效）」然后**什么都不做** ——
+    // 状态仍是 offline，条目在后台依旧查不到，等于「撤销」没撤销。
+    if (deal.state === 'offline') {
+      restoreOffline = true
+      changes.push('撤销下架（state：offline → published）')
+    }
+    if (!deal.invalid_at && !restoreOffline) {
       changes.push('无需撤销失效（该条目未失效）')
     }
   } else if (action === 'mark_invalid') {
@@ -140,6 +155,9 @@ export default defineEventHandler(async (event) => {
     if (restoreDelete) restoreDeletedDeal(db, id)
     if (clearInvalid) clearDealInvalid(db, id)
     if (markReason) markDealInvalid(db, id, markReason)
+    // 撤销下架走 setDealState：它负责清掉失效痕迹并在重新对外可见时补 online 事件，
+    // 手工 UPDATE state 会漏掉事件订阅者那一侧（站点与订阅者看到的就不一致了）。
+    if (restoreOffline) setDealState(db, id, 'published', { actorId: admin.id })
     if (nextExpiresAt !== undefined) {
       db.prepare('UPDATE token_deals SET expires_at = ?, updated_at = ? WHERE id = ?')
         .run(nextExpiresAt, Date.now(), id)

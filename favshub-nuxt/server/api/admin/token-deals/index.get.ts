@@ -58,7 +58,10 @@ function parseModels(raw: unknown): string[] {
   }
 }
 
-// ── 生命周期四类判定（互斥，优先级：已删除 > 判定失效/已过期 > 已下架）──
+// ── 生命周期三类判定（互斥，优先级：已删除 > 判定失效/已过期 > 在架）──
+//
+// ⚠️ 「已下架」（`state='offline'`）**并入「判定失效」档**（2026-12-14）。
+// 早前它不属于任何档，导致下架即失踪（队列与失效面板都查不到），别再把两者拆开。
 //
 // 归档任务（archiveExpiredDeals）会把到期行写成 `invalid_reason = 'expired'`，
 // 因此「过期」= 到期原因已落库 或 到期时刻已过但尚未归档 —— 两种形态都归 expired，
@@ -70,34 +73,34 @@ function lifecyclePreds(alias: string, now: number) {
   const p = alias ? `${alias}.` : ''
   return {
     deleted: `${p}state = 'deleted'`,
-    // 「已失效」面板的细分仍要区分 expired / 人工判定，故读 invalid_reason
-    invalid: `${p}state = 'invalid' AND COALESCE(${p}invalid_reason, '') <> 'expired'`,
-    expired: `${p}state = 'invalid' AND COALESCE(${p}invalid_reason, '') = 'expired'`,
-    // 已下架（2026-12-14 补）。
+    // 「判定失效」档 = 原判定失效 + **已下架**（2026-12-14 用户要求合并，取消独立字段）。
     //
-    // ⚠️ 这一档原先**漏了**：`offline` 在 `SETTABLE_STATES` / `TERMINAL_STATES` 里都有，
-    // 后台「下架」按钮也确实写它，但上面三个片段各认一个 state、`live` 又只认
-    // pending/verified/published —— 于是 offline 行**哪个桶都不落**：
-    // 队列视图（要求 live）看不到，已失效面板（要求 deleted/invalid/expired）也看不到。
-    // 结果就是「点一下下架，条目当场消失，且没有任何界面能把它找回来」。
-    // 生产实测当时积了 10 条这种不可达行，其中 6 条是同一分钟内被连续下架的误操作。
-    offline: `${p}state = 'offline'`,
+    // ⚠️ 下架（`state='offline'`）此前不属于任何档位 —— 队列视图（要求 live）看不到，
+    // 失效面板（只认 deleted / invalid / expired）也看不到，等于「点一下下架就消失，
+    // 且没有任何界面能把它找回来」。生产实测积了 10 条这种不可达行。
+    // 现在并进本档；`offline` 行没有 invalid_reason（setDealState 对非 invalid 态写空串），
+    // 故 `<> 'expired'` 恒真，不会与 expired 档串台。
+    //
+    // 整个表达式**必须带外层括号**：它既会被塞进 `OR` 链，也会被单独 `AND ${L.invalid}`，
+    // 不加括号时后半段的 OR 会把外层 AND 的归属改掉。
+    invalid: `(${p}state = 'invalid' AND COALESCE(${p}invalid_reason, '') <> 'expired' OR ${p}state = 'offline')`,
+    expired: `${p}state = 'invalid' AND COALESCE(${p}invalid_reason, '') = 'expired'`,
     // 在架 = 待处理 / 待审 / 已审核 / 已发布，但**排除**下架、失效、驳回、删除
     live: `${p}state IN ('pending','verified','published')`
       + ` AND (${p}expires_at IS NULL OR ${p}expires_at > ${now})`,
   }
 }
 
-/** 行分类：与上面四个 SQL 片段同语义（含 offline，顺序也必须与 SQL 一致） */
-function classify(row: any, now: number): 'deleted' | 'invalid' | 'expired' | 'offline' | 'live' {
+/** 行分类：与上面三个 SQL 片段同语义（下架归入「判定失效」档，顺序也必须与 SQL 一致） */
+function classify(row: any, now: number): 'deleted' | 'invalid' | 'expired' | 'live' {
   if (row.state === 'deleted') return 'deleted'
   if (row.state === 'invalid') {
     return row.invalid_reason === 'expired' ? 'expired' : 'invalid'
   }
-  // 下架要**排在过期判定之前**：下架行若恰好也已到期，SQL 侧 expired 片段要求
-  // `state='invalid'` 不会命中它，若这里先判 expires_at 就会把同一行说成「已过期」——
-  // 分类与 SQL 各说一套，前端标签和列表口径立刻对不上。
-  if (row.state === 'offline') return 'offline'
+  // 下架并入失效档，且必须**排在过期判定之前**：下架行若恰好也已到期，
+  // SQL 侧 expired 片段要求 `state='invalid'` 不会命中它，若这里先判 expires_at
+  // 就会把同一行说成「已过期」—— 分类与 SQL 各说一套，标签和列表口径立刻对不上。
+  if (row.state === 'offline') return 'invalid'
   if (row.expires_at && row.expires_at <= now) return 'expired'
   return 'live'
 }
@@ -213,12 +216,11 @@ export default defineEventHandler(async (event) => {
   let lifecycleWhere = ''
 
   if (view === 'invalid') {
-    // 已失效面板：四类合流（过期项不依赖归档是否跑过，按 expires_at 兜住）
-    lifecycleWhere += ` AND (${L.deleted} OR ${L.invalid} OR ${L.expired} OR ${L.offline})`
+    // 已失效面板：三类合流（过期项不依赖归档是否跑过，按 expires_at 兜住）
+    lifecycleWhere += ` AND (${L.deleted} OR ${L.invalid} OR ${L.expired})`
     if (lifecycle === 'deleted') lifecycleWhere += ` AND ${L.deleted}`
     else if (lifecycle === 'invalid') lifecycleWhere += ` AND ${L.invalid}`
     else if (lifecycle === 'expired') lifecycleWhere += ` AND ${L.expired}`
-    else if (lifecycle === 'offline') lifecycleWhere += ` AND ${L.offline}`
   }
 
   // 列表口径 = 业务筛选 + 生命周期；占位符顺序必须与条件拼接顺序一致
@@ -239,7 +241,7 @@ export default defineEventHandler(async (event) => {
 
   // ── 计数 ──
   // 队列计数（待审 / 已发布 / 驳回 / 全部）只算在架条目，与队列视图同口径；
-  // 「已失效」四类各自单列，四类之和 = invalid_total = 已失效面板总数。
+  // 「已失效」三档各自单列（「判定失效」含已下架），三档之和 = invalid_total = 面板总数。
   const C = lifecyclePreds('', now)
   const countRows = db.prepare(`
     SELECT state AS status, COUNT(*) AS count FROM token_deals
@@ -250,7 +252,7 @@ export default defineEventHandler(async (event) => {
   // 不再有 'approved' —— 那个概念已拆成 verified（已审核）与 published（已发布）。
   const counts: Record<string, number> = {
     pending: 0, verified: 0, published: 0, rejected: 0, all: 0,
-    expired: 0, invalid: 0, deleted: 0, offline: 0, invalid_total: 0, stale: 0,
+    expired: 0, invalid: 0, deleted: 0, invalid_total: 0, stale: 0,
   }
   for (const row of countRows) {
     counts[row.status] = row.count
@@ -261,10 +263,9 @@ export default defineEventHandler(async (event) => {
     SELECT
       SUM(CASE WHEN ${C.deleted} THEN 1 ELSE 0 END) AS deleted,
       SUM(CASE WHEN ${C.invalid} THEN 1 ELSE 0 END) AS invalid,
-      SUM(CASE WHEN ${C.expired} THEN 1 ELSE 0 END) AS expired,
-      SUM(CASE WHEN ${C.offline} THEN 1 ELSE 0 END) AS offline
+      SUM(CASE WHEN ${C.expired} THEN 1 ELSE 0 END) AS expired
     FROM token_deals
-  `).get() as { deleted: number | null; invalid: number | null; expired: number | null; offline: number | null } | undefined
+  `).get() as { deleted: number | null; invalid: number | null; expired: number | null } | undefined
 
   // 待核验计数：口径必须与「待核验」tab 完全一致（tab 固定 status=published + verify=stale），
   // 否则角标数字会和点进去的条数对不上。
@@ -283,30 +284,27 @@ export default defineEventHandler(async (event) => {
   counts.deleted = lifeCounts?.deleted || 0
   counts.invalid = lifeCounts?.invalid || 0
   counts.expired = lifeCounts?.expired || 0
-  counts.offline = lifeCounts?.offline || 0
-  // 已失效面板总数 = 四档之和（**含已下架**）。漏掉 offline 会让面板角标比列表少一截。
-  counts.invalid_total = counts.deleted + counts.invalid + counts.expired + counts.offline
+  // 已失效面板总数 = 三档之和（「判定失效」档已含已下架，故不再单独加一项）
+  counts.invalid_total = counts.deleted + counts.invalid + counts.expired
 
   // 「已失效」面板的分档计数：吃同一批**业务筛选**、但**不吃生命周期这一维** ——
   // 与列表（listWhere）的差别恰好是少了当前选中的那一档，这正是 chip 的语义。
   // 队列视图不算（省一次全表 CASE 扫描），那时前端也拿不到这份数据。
-  let lifecycleCounts: { all: number, expired: number, invalid: number, deleted: number, offline: number } | null = null
+  let lifecycleCounts: { all: number, expired: number, invalid: number, deleted: number } | null = null
   if (view === 'invalid') {
     const row = db.prepare(`
       SELECT
         COUNT(*) AS all_count,
         SUM(CASE WHEN ${L.deleted} THEN 1 ELSE 0 END) AS deleted,
         SUM(CASE WHEN ${L.invalid} THEN 1 ELSE 0 END) AS invalid,
-        SUM(CASE WHEN ${L.expired} THEN 1 ELSE 0 END) AS expired,
-        SUM(CASE WHEN ${L.offline} THEN 1 ELSE 0 END) AS offline
+        SUM(CASE WHEN ${L.expired} THEN 1 ELSE 0 END) AS expired
       FROM token_deals d
-      WHERE ${where} AND (${L.deleted} OR ${L.invalid} OR ${L.expired} OR ${L.offline})
+      WHERE ${where} AND (${L.deleted} OR ${L.invalid} OR ${L.expired})
     `).get(...params) as {
       all_count: number
       deleted: number | null
       invalid: number | null
       expired: number | null
-      offline: number | null
     } | undefined
     // SUM 在零行时返回 NULL（COUNT 不会），故一律 `|| 0` 归一
     lifecycleCounts = {
@@ -314,7 +312,6 @@ export default defineEventHandler(async (event) => {
       expired: row?.expired || 0,
       invalid: row?.invalid || 0,
       deleted: row?.deleted || 0,
-      offline: row?.offline || 0,
     }
   }
 
