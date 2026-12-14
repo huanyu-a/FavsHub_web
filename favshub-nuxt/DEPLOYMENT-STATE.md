@@ -1,4 +1,4 @@
-**最后更新：2026-12-14（第 47 次修订：1.0.126 后台「已下架」并入「已失效」—— 用户反馈「待核验」修好后发现下架条目在「全部」里看不到、误操作下架后找不回。根因是 `state='offline'` 不属于任何 lifecycle 档（队列要求 live、失效面板只认 deleted/invalid/expired），下架即失踪；生产当时积了 12 条这种不可达行。按用户要求**不单开「已下架」字段**，改为并入「判定失效」档显示，并让「撤销失效」同时把 state 拉回 published（否则只清 invalid_at 对下架行是空操作，误下架永远救不回）。**已发版 1.0.126 并部署**。同时发现一处**既有数据损坏**：`ai_audit_logs` 表两页 btree 损坏（见下方专门一节），损坏至少回溯到 2026-12-08，站点运行不受影响，待用户决定是否重建该表。）**
+**最后更新：2026-12-14（第 47 次修订：1.0.126 后台「已下架」并入「已失效」—— 用户反馈「待核验」修好后发现下架条目在「全部」里看不到、误操作下架后找不回。根因是 `state='offline'` 不属于任何 lifecycle 档（队列要求 live、失效面板只认 deleted/invalid/expired），下架即失踪；生产当时积了 12 条这种不可达行。按用户要求**不单开「已下架」字段**，改为并入「判定失效」档显示，并让「撤销失效」同时把 state 拉回 published（否则只清 invalid_at 对下架行是空操作，误下架永远救不回）。**已发版 1.0.126 并部署**。部署中顺带发现并**已修复**一处既有数据损坏：`ai_audit_logs` 表两页 btree 损坏（至少回溯到 2026-12-08，详见下方专门一节），修复后 `integrity_check = ok`、备份链恢复正常，仅损失 100 行审计日志。）**
 
 上一轮第 46 次修订：1.0.124 搜索引擎设置对齐 PC 端 —— ①「管理」按钮由「跳转 /admin/search-engines」改为**前端弹窗**（复用 PC 端 `SearchBar.vue` 的 `.engine-dialog-*` 全局样式与同一套焦点陷阱/Esc 关闭逻辑，勾选写回 `PUT /api/admin/search-engines/:id {is_default}`，非管理员守卫与失败回滚同 PC 端）；②引擎下拉只展示**后台勾选为默认的引擎**（`searchEngineStore.defaultEngines`，即 `is_default=1`），与 PC 端 `pages/index.vue` 的传参口径一致 —— 此前错误地展示了全量 29 个。CI 全绿 + 生产实测通过。）**
 
@@ -53,7 +53,7 @@
 生产容器内实测合并口径已随包下发（服务端 chunk 含 `state = 'offline'` 与
 `restoreOffline) setDealState(db, id, "published"`；前端 `label:"已下架"` 出现 0 次）。
 
-### ⚠️ 待处理：`ai_audit_logs` 表 btree 损坏（2026-12-14 发现）
+### ✅ 已修复：`ai_audit_logs` 表 btree 损坏（2026-12-14 发现并修复）
 
 部署 1.0.126 时给线上库做 `.backup` 后跑 `PRAGMA integrity_check`，报：
 
@@ -70,11 +70,22 @@ Tree 1399 page 1399: btreeInitPage() returns error code 11
 - **影响**：AI 通道审计日志的**部分读取**会报 `database disk image is malformed`；
   业务功能、页面、导出均正常。副作用是**每日自动备份在该表上一直是坏的**，
   即「可用的备份」并不完整。
-- **未动的理由**：修复需重建该表（`CREATE TABLE new` + `INSERT SELECT` + `RENAME`，
-  坏页大概率让 `INSERT SELECT` 失败，最坏要放弃这部分审计历史），属破坏性写操作，
-  必须先得到用户确认；且**修复前应先保住一份原样副本**以便取证。
-- **建议顺序**：`cp` 一份原库 → 尝试 `INSERT SELECT` 抢救可读行 → 失败则重建空表并接受审计历史丢失
-  → `PRAGMA integrity_check` 复验 → 之后确认自动备份恢复为 `ok`。
+- **实际修复过程**（用户确认「先备一份原库，再尝试抢救并重建该表」后执行）：
+  1. **取证副本**：`data/backups/favshub.db.corrupt-ai_audit_logs-20261214-174915`（原样保留损坏现场，勿删）；
+     另存可读审计数据文本 `ai_audit_logs-salvaged-20261214-174915.txt`（该文件在撞坏页处截断，仅供取证）。
+  2. **精确定位坏区**：按 rowid 逐段探测，坏页只落在 `rowid ∈ (8900, 9000]`，**约 100 行**；
+     其余 11886 行可读 —— 所以是「有损但可控」的修复，不是整表丢弃。
+  3. **重建**：停容器 → 建 `ai_audit_logs_new` → 用**带上下界的小段**逐段 `INSERT SELECT`
+     （单条 `WHERE rowid > 9000` 会让优化器扫全表并撞坏页，必须分段）→ `ALTER RENAME` 换表。
+  4. **两个坑**：① `DROP TABLE` 旧表会被坏页挡住，改用 `writable_schema` 摘 schema 记录
+     （须先 `.dbconfig defensive off`，否则报 `sqlite_master may not be modified`）；
+     ② `ALTER RENAME` 会把旧表索引一起带走，而 `CREATE INDEX IF NOT EXISTS` 因同名**静默跳过** ——
+     新表一度没有索引、且 schema 悬空。补建索引后 `integrity_check` 才转为 `ok`。
+  5. `VACUUM` 清掉孤儿页 → **`integrity_check = ok`**、`foreign_key_check` 无违规，
+     除审计表外所有表行数与修复前逐一相符；新备份 `favshub.db.post-repair-20261214180129` 复验 `ok`。
+  - **代价**：`ai_audit_logs` 11986 → **11886** 行（丢那 100 行坏页）。业务数据零损失。
+- **经验**：`CREATE INDEX IF NOT EXISTS` 在同名索引仍存在时静默跳过，
+  在「换表」场景下会留下悬空索引 —— 换表后应先确认旧索引已随旧表一并消失，再建新索引。
 
 ### 1.0.104 附注（2026-11-26）
 - 本版为纯展示层发版：前端组件/全局 CSS/主题默认值（`theme-init.ts` / `themeCookie.ts` / `settings.ts`），无 API、schema、鉴权变更；技能包清单 `site_version` 已重生成入库。
