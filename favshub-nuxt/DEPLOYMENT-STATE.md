@@ -1461,7 +1461,7 @@ GHCR latest : sha256:7264b8f9b383f24131644489d5aa7f9157c0f61d5b5bfae3552a54d5c38
 `admin-filter-wiring` / `lib/free-port.test`；
 17 个跑产物，含
 `second-batch-e2e` / `third-batch-detail` / `admin-invalid-filters` / `state-machine` /
-`high-cost-endpoint-ratelimit` / `favicon-fallback-check` 等，共 **2362 项断言**），另加 `ts:check`、
+`high-cost-endpoint-ratelimit` / `favicon-fallback-check` 等，共 **2367 项断言**），另加 `ts:check`、
 完整 `pnpm typecheck` 与文档数字一致性检查，通过才构建镜像。
 
 | 套件 | 断言数 | 需要 Node 22 |
@@ -1487,12 +1487,12 @@ GHCR latest : sha256:7264b8f9b383f24131644489d5aa7f9157c0f61d5b5bfae3552a54d5c38
 | `third-batch-server` | 147 | |
 | `state-machine` | 107 | |
 | `admin-filter-params` | 31 | **是**（`--experimental-strip-types`）后台筛选参数构造器：空值不发 / `search` trim / `invalid_reason` 只随已失效视图发 + **前后端参数名漂移守卫**（锚在服务端真实读取处 `query.<param>`，先剥注释） |
-| `admin-invalid-filters` | 98 | 后台通告筛选契约：「已失效」面板七个筛选 + 三档 chip 计数口径一致性 + **队列视图（全部/待审核/已发布…）每个筛选档位**；自建库自播种（含游客行 + 各维度错开下标，避免真空用例） |
+| `admin-invalid-filters` | 103 | 后台通告筛选契约：「已失效」面板七个筛选 + **四档** chip 计数口径一致性（含 2026-12-14 补的「已下架」档与 classify 顺序陷阱）+ **队列视图（全部/待审核/已发布…）每个筛选档位**；自建库自播种（含游客行 + 各维度错开下标，避免真空用例） |
 | `admin-filter-wiring` | 46 | **是**（`--experimental-strip-types`）后台筛选栏**接线守卫**：模板控件 ↔ 脚本状态 ↔ 视图 filterState ↔ `ADMIN_DEAL_FILTER_FIELDS` 四条链对账；下拉选项只许来自共享表（禁手写非空 option）；六张选项表与服务端白名单值集**双向相等** |
 | `free-port` | 19 | 空闲端口工具单测：4 条**反例**（ABI 不匹配 / 未就绪 / `ECONNREFUSED` / `EACCES` 必须**不**判为端口冲突）+ 换端口重试行为 + 真子进程竞态 |
 | `high-cost-endpoint-ratelimit` | 28 | 真实 Nitro + 临时 SQLite：search 30/min、upload-preview 20/min，认证/参数顺序、分桶隔离、L3 `Retry-After` 与清理 |
 | `favicon-fallback-check` | 8 | 公共域名取图失败 302 到站内通用 SVG；非法/私有域名仍 400；缓存、回环靶标与进程清理 |
-| **合计（断言）** | **2362** | |
+| **合计（断言）** | **2367** | |
 
 > 2026-11-09：上表的 `ts:check` 之前写 954，实测 963（早已过时，无人发现 ——
 > 因为它那一列**不参与** `assertion-count` 的总数校验，脚本明确不计入）。

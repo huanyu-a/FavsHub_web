@@ -3,7 +3,7 @@
  * admin-invalid-filters.mjs — 后台「已失效」面板**筛选功能**的端到端契约
  *
  * 背景：2026-11-09 给 `/admin/token-deals?tab=invalid` 加了筛选条（分类 / 品质 / 地区 /
- * 来源 / 发布者 / 失效原因 / 关键词 + 三档 chip 计数）。这条链路的坑在于
+ * 来源 / 发布者 / 失效原因 / 关键词 + 四档 chip 计数）。这条链路的坑在于
  * **chip 数字与列表口径必须一致** —— 出现「chip 说 15、点进去只有 2 条」时，
  * 管理员无从判断到底哪边错了。
  *
@@ -163,7 +163,8 @@ async function stopApp() {
  *
  * 覆盖面是**刻意**铺满的：每个筛选维度都至少两档有值，否则筛选测试会「真空通过」
  * （期望 0 条、实际 0 条，看起来绿，其实什么都没测）。
- *   · 24 条面板行：三档 lifecycle 各 6 条（deleted / votes / manual / expired 轮流）
+ *   · 24 条 panel 行：deleted / votes / manual / expired 轮流（每档数量由 KINDS 下标决定）
+ *   · 另有 6 条 `state='offline'`（已下架），其中最后一条故意已到期 —— 见下方 offline 段
  *   · 4 个分类 × 6 条、2 档品质各 12 条、2 个地区各 12 条、2 个来源各 12/12 条
  *   · 发布者：guest(user_id=0 → 种子用户 _system) 与 user(user_id=1) 各 12 条
  *   · 关键词：i%6===0 的 provider/title 含 'Step'；i%3===0 的 provider 含 'a'；
@@ -174,7 +175,10 @@ const CATS = ['token', 'cloud', 'domain', 'client']
 const KINDS = ['deleted', 'votes', 'manual', 'expired']
 const REGIONS = ['cn', 'global']
 const QUALITIES = ['上品', '中品']
-const PANEL_N = 24
+/** 已下架行数（2026-12-14 补，见 seed() 里那段注释）*/
+const OFFLINE_N = 6
+/** 面板总行数 = 24 条「删除/判定失效/过期」 + OFFLINE_N 条「已下架」*/
+const PANEL_N = 24 + OFFLINE_N
 const LIVE_N = 6
 
 function seed() {
@@ -186,7 +190,7 @@ function seed() {
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   )
   const panel = []
-  for (let i = 0; i < PANEL_N; i++) {
+  for (let i = 0; i < PANEL_N - OFFLINE_N; i++) {
     const kind = KINDS[Math.floor(i / 4) % 4]          // 每档 6 条，且各档横跨 4 个分类
     const category = CATS[i % 4]
     // ⚠️ 各维度必须用**互质/错开**的循环下标，不能都用 `i % n`：
@@ -212,6 +216,30 @@ function seed() {
       isExpired ? now - 7200_000 : null,
     )
     panel.push({ id: `panel_${i}` })
+  }
+  // 已下架行（2026-12-14 补）。
+  //
+  // 这一档此前**完全没有播种数据**，于是「`state='offline'` 不属于任何 lifecycle 桶、
+  // 队列视图（要求 live）和已失效面板（要求 deleted/invalid/expired）都查不到它」
+  // 这个 bug 一路绿灯上线 —— 生产上积了 10 条谁都没法在界面里找到的行，
+  // 其中 6 条是同一分钟内被连续误下架的。现在给它独立数据 + 独立断言。
+  for (let i = 0; i < OFFLINE_N; i++) {
+    const category = CATS[i % 4]
+    const quality = QUALITIES[i % 2]
+    const region = REGIONS[Math.floor(i / 2) % 2]
+    const sourceTag = i % 3 === 0 ? 'community' : 'official'
+    const userId = i % 2 === 0 ? 0 : 1
+    // 最后一条**故意让 expires_at 已过**：用来钉住「classify 必须先判 state='offline'
+    // 再判是否到期」，否则同一行 SQL 说它属已下架、classify 说它属已过期，
+    // 前端标签与列表口径立刻对不上（这正是我在页面里写死的那个顺序陷阱）。
+    const expired = i === OFFLINE_N - 1
+    ins.run(
+      `offline_${i}`, userId, `offline-vendor-${i}`, `已下架通告 ${i}`, `https://example.com/o/${i}`, category,
+      'offline', 'approved',
+      now - (OFFLINE_N - i) * 60_000, now - (OFFLINE_N - i) * 60_000,
+      sourceTag, quality, region, '', null, null,
+      expired ? now - 7200_000 : now + 30 * 86400_000,
+    )
   }
   // 在架行：不得出现在失效面板里；供队列视图回归
   //
@@ -298,27 +326,39 @@ try {
   const isDeleted = r => r.state === 'deleted'
   const isExpired = r => r.state === 'invalid' && r.invalid_reason === 'expired'
   const isInvalid = r => r.state === 'invalid' && r.invalid_reason !== 'expired'
-  const inPanel = r => isDeleted(r) || isExpired(r) || isInvalid(r)
-  check('全量行都属面板三类（服务端未混入在架条目）', rows.every(inPanel))
+  const isOffline = r => r.state === 'offline'
+  const inPanel = r => isDeleted(r) || isExpired(r) || isInvalid(r) || isOffline(r)
+  check('全量行都属面板四类（服务端未混入在架条目）', rows.every(inPanel))
 
   const exp = {
     deleted: rows.filter(isDeleted).length,
     expired: rows.filter(isExpired).length,
     invalid: rows.filter(isInvalid).length,
+    offline: rows.filter(isOffline).length,
   }
-  check('三档在播种数据里都非空（否则下面的分档断言是真空通过）',
-    exp.deleted > 0 && exp.expired > 0 && exp.invalid > 0, JSON.stringify(exp))
+  check('四档在播种数据里都非空（否则下面的分档断言是真空通过）',
+    exp.deleted > 0 && exp.expired > 0 && exp.invalid > 0 && exp.offline > 0, JSON.stringify(exp))
 
   const lc = LC(base)
   check('lifecycle_counts 存在', !!lc, JSON.stringify(lc))
   check('lifecycle_counts.all == total', lc && lc.all === total0, `${lc?.all} vs ${total0}`)
-  for (const k of ['deleted', 'expired', 'invalid']) {
+  for (const k of ['deleted', 'expired', 'invalid', 'offline']) {
     check(`lifecycle_counts.${k} == 客户端独立计数`, lc && lc[k] === exp[k], `${lc?.[k]} vs ${exp[k]}`)
   }
-  check('三档之和 == 面板总数', exp.deleted + exp.expired + exp.invalid === total0,
-    `${exp.deleted}+${exp.expired}+${exp.invalid} vs ${total0}`)
-  check('服务端 lifecycle 字段与三类判定一致',
-    rows.every(r => (isDeleted(r) ? r.lifecycle === 'deleted' : isExpired(r) ? r.lifecycle === 'expired' : r.lifecycle === 'invalid')))
+  check('四档之和 == 面板总数（漏一档就会有行在界面上不可达）',
+    exp.deleted + exp.expired + exp.invalid + exp.offline === total0,
+    `${exp.deleted}+${exp.expired}+${exp.invalid}+${exp.offline} vs ${total0}`)
+  check('服务端 lifecycle 字段与四类判定一致',
+    rows.every(r => (isDeleted(r) ? r.lifecycle === 'deleted'
+      : isOffline(r) ? r.lifecycle === 'offline'
+        : isExpired(r) ? r.lifecycle === 'expired' : r.lifecycle === 'invalid')))
+  // 顺序陷阱：已到期且已下架的行必须归「已下架」，不能因为 expires_at 已过被说成「已过期」
+  {
+    const both = rows.filter(r => isOffline(r) && r.expires_at && r.expires_at <= Date.now())
+    check('「已下架 + 已到期」的行仍归 offline（classify 顺序正确，且确有这种样本）',
+      both.length > 0 && both.every(r => r.lifecycle === 'offline'),
+      `样本 ${both.length}，实际 ${both.map(r => r.lifecycle).join(',')}`)
+  }
 
   // 库内直读交叉核对（第三方口径，既不是后端也不算客户端）
   {
@@ -327,18 +367,19 @@ try {
     const dbDeleted = q("select count(*) c from token_deals where state = 'deleted'")
     const dbInvalid = q("select count(*) c from token_deals where state = 'invalid' and COALESCE(invalid_reason,'') <> 'expired'")
     const dbExpired = q("select count(*) c from token_deals where state = 'invalid' and COALESCE(invalid_reason,'') = 'expired'")
+    const dbOffline = q("select count(*) c from token_deals where state = 'offline'")
     db.close()
-    check('库内直读三档计数 == API lifecycle_counts',
-      dbDeleted === exp.deleted && dbInvalid === exp.invalid && dbExpired === exp.expired,
-      `db=${dbDeleted}/${dbInvalid}/${dbExpired} api=${exp.deleted}/${exp.invalid}/${exp.expired}`)
+    check('库内直读四档计数 == API lifecycle_counts',
+      dbDeleted === exp.deleted && dbInvalid === exp.invalid && dbExpired === exp.expired && dbOffline === exp.offline,
+      `db=${dbDeleted}/${dbInvalid}/${dbExpired}/${dbOffline} api=${exp.deleted}/${exp.invalid}/${exp.expired}/${exp.offline}`)
   }
 
   // ── 逐档 lifecycle 筛选 ──
   console.log('\n[分档 lifecycle]')
-  for (const k of ['deleted', 'expired', 'invalid']) {
+  for (const k of ['deleted', 'expired', 'invalid', 'offline']) {
     const r = await api(`/api/admin/token-deals?view=invalid&lifecycle=${k}&limit=100`, { cookie })
     const ids = new Set(DEALS(r).map(d => d.id))
-    const expectIds = new Set(rows.filter({ deleted: isDeleted, expired: isExpired, invalid: isInvalid }[k]).map(d => d.id))
+    const expectIds = new Set(rows.filter({ deleted: isDeleted, expired: isExpired, invalid: isInvalid, offline: isOffline }[k]).map(d => d.id))
     const same = ids.size === expectIds.size && [...ids].every(i => expectIds.has(i))
     check(`lifecycle=${k} 返回集合正确`, same && TOT(r) === expectIds.size,
       `api=${ids.size}/${TOT(r)} expect=${expectIds.size}`)
@@ -419,14 +460,14 @@ try {
   {
     const r = await api('/api/admin/token-deals?view=invalid&limit=100&origin=guest', { cookie })
     const sub = rows.filter(x => x.user_id === 0)
-    const e = { deleted: sub.filter(isDeleted).length, expired: sub.filter(isExpired).length, invalid: sub.filter(isInvalid).length }
+    const e = { deleted: sub.filter(isDeleted).length, expired: sub.filter(isExpired).length, invalid: sub.filter(isInvalid).length, offline: sub.filter(isOffline).length }
     const c = LC(r)
     check('origin=guest 下 lifecycle_counts.all == 该筛选总数', c.all === sub.length, `${c.all} vs ${sub.length}`)
-    for (const k of ['deleted', 'expired', 'invalid']) {
+    for (const k of ['deleted', 'expired', 'invalid', 'offline']) {
       check(`origin=guest 下 ${k} 分档计数正确`, c[k] === e[k], `${c[k]} vs ${e[k]}`)
     }
     check('筛选后 chip 数字 != 全站数字（口径确实变了）',
-      c.deleted !== exp.deleted || c.invalid !== exp.invalid || c.expired !== exp.expired, JSON.stringify(c))
+      c.deleted !== exp.deleted || c.invalid !== exp.invalid || c.expired !== exp.expired || c.offline !== exp.offline, JSON.stringify(c))
   }
 
   // ── 失效原因属于「筛选」而非「分档」：必须计入 chip 计数 ──
@@ -439,8 +480,8 @@ try {
       `${TOT(r)} vs ${sub.length}`)
     check('reason=votes 下 lifecycle_counts.all == 列表总数（不再「chip 说 15、列表说 2」）',
       c.all === TOT(r), `${c.all} vs ${TOT(r)}`)
-    const e = { deleted: sub.filter(isDeleted).length, expired: sub.filter(isExpired).length, invalid: sub.filter(isInvalid).length }
-    for (const k of ['deleted', 'expired', 'invalid']) {
+    const e = { deleted: sub.filter(isDeleted).length, expired: sub.filter(isExpired).length, invalid: sub.filter(isInvalid).length, offline: sub.filter(isOffline).length }
+    for (const k of ['deleted', 'expired', 'invalid', 'offline']) {
       check(`reason=votes 下 ${k} 分档计数正确`, c[k] === e[k], `${c[k]} vs ${e[k]}`)
     }
     const combo = await api('/api/admin/token-deals?view=invalid&limit=100&invalid_reason=votes&lifecycle=invalid', { cookie })
