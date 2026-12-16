@@ -1530,7 +1530,7 @@ GHCR latest : sha256:7264b8f9b383f24131644489d5aa7f9157c0f61d5b5bfae3552a54d5c38
 `admin-filter-wiring` / `lib/free-port.test`；
 17 个跑产物，含
 `second-batch-e2e` / `third-batch-detail` / `admin-invalid-filters` / `state-machine` /
-`high-cost-endpoint-ratelimit` / `favicon-fallback-check` 等，共 **2366 项断言**），另加 `ts:check`、
+`high-cost-endpoint-ratelimit` / `favicon-fallback-check` 等，共 **2368 项断言**），另加 `ts:check`、
 完整 `pnpm typecheck` 与文档数字一致性检查，通过才构建镜像。
 
 | 套件 | 断言数 | 需要 Node 22 |
@@ -1547,7 +1547,7 @@ GHCR latest : sha256:7264b8f9b383f24131644489d5aa7f9157c0f61d5b5bfae3552a54d5c38
 | `head-injection` | 41 | SSR head 注入契约：管理员 TDK 与用户可控标题/摘要进 head 的转义（含判定器自检 8 项） |
 | `deal-subscriptions` | 53 | 游客订阅生命周期：token 形态 / 404 文案一致性 / PATCH 白名单 / 退订 / 总闸门 / 限流 IPv6 按 /64 聚合 |
 | `public-secret-scan` | 23 | 公开面密钥泄露：明文只允许出现在 copy 端点；`/api/settings` 按值脱敏 + 不得误杀正常设置 |
-| `api-public-surface` | 261 | 全站 224 个端点的「未登录可达」白名单（26 个）+ 429/5xx/超时三类污染检查 |
+| `api-public-surface` | 266 | 全站 227 个端点的「未登录可达」白名单（27 个）+ 429/5xx/超时三类污染检查 |
 | `admin-auth-guard` | 221 | 管理后台 79 个端点：未登录全拒 / IDOR / 提权 / 普通用户白名单（8 个）+ 不含他人数据 |
 | `second-batch-e2e` | 165 | 含 URL 协议白名单回归 15 项 |
 | `third-batch-detail` | 252 | |
@@ -1561,7 +1561,7 @@ GHCR latest : sha256:7264b8f9b383f24131644489d5aa7f9157c0f61d5b5bfae3552a54d5c38
 | `free-port` | 19 | 空闲端口工具单测：4 条**反例**（ABI 不匹配 / 未就绪 / `ECONNREFUSED` / `EACCES` 必须**不**判为端口冲突）+ 换端口重试行为 + 真子进程竞态 |
 | `high-cost-endpoint-ratelimit` | 28 | 真实 Nitro + 临时 SQLite：search 30/min、upload-preview 20/min，认证/参数顺序、分桶隔离、L3 `Retry-After` 与清理 |
 | `favicon-fallback-check` | 8 | 公共域名取图失败 302 到站内通用 SVG；非法/私有域名仍 400；缓存、回环靶标与进程清理 |
-| **合计（断言）** | **2366** | |
+| **合计（断言）** | **2368** | |
 
 > 2026-11-09：上表的 `ts:check` 之前写 954，实测 963（早已过时，无人发现 ——
 > 因为它那一列**不参与** `assertion-count` 的总数校验，脚本明确不计入）。
