@@ -18,6 +18,8 @@ import { redactPaths } from '~/utils/sanitize'
 
 definePageMeta({ layout: false })
 
+await useBaiduVerificationHead()
+
 useHead({
   link: [
     { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' },

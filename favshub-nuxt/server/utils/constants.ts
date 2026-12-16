@@ -8,6 +8,8 @@ export const SYSTEM_ONLY_KEYS = [
   'promptproTitle', 'promptproDescription', 'promptproKeywords',
   'collectionsTitle', 'collectionsDescription', 'collectionsKeywords',
   'title', 'description', 'keywords',
+  // 搜索引擎验证：支持完整 Baidu meta 标签或仅 content 值，全站 head 自动输出
+  'baiduSiteVerification',
   // System
   'allow_registration',
   // Backup
@@ -52,6 +54,8 @@ export const SYSTEM_CONFIG_DEFAULTS: Record<string, string> = {
   collectionsTitle: '网址导航精选集',
   collectionsDescription: 'FavsHub 网址导航精选集 — 从 AI 工具到设计资源、从开发框架到效率神器，按行业与场景分类整理，一键导入你的专属导航页。',
   collectionsKeywords: '网址导航,导航网站,工具导航,精选集,书签合集,网址合集,行业导航,网站导航合集,FavsHub',
+  // 搜索引擎验证（留空则不输出验证 meta）
+  baiduSiteVerification: '',
   // System
   allow_registration: 'true',
   // Backup

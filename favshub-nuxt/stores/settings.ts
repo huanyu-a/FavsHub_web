@@ -14,6 +14,7 @@ const SYSTEM_ONLY_KEYS = [
   'siteTitle', 'siteDescription', 'siteKeywords',
   'promptproTitle', 'promptproDescription', 'promptproKeywords',
   'title', 'description', 'keywords',
+  'baiduSiteVerification',
   'allow_registration',
   'backup_enabled', 'backup_hour', 'backup_minute', 'backup_keep_copies',
   'favicon_source_url', 'favicon_size', 'favicon_download_timeout', 'favicon_max_redirects',

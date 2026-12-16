@@ -25,6 +25,17 @@
         </div>
       </div>
       <div v-if="isAdmin" class="card">
+        <div class="card-header"><h3>搜索引擎验证</h3></div>
+        <div class="card-body">
+          <p class="hint">粘贴百度搜索资源平台提供的站点验证代码，保存后会自动写入全站每个页面的 <code>&lt;head&gt;</code>。</p>
+          <div class="fg">
+            <label>百度站点验证</label>
+            <input v-model="siteVerification.baiduSiteVerification" placeholder='<meta name="baidu-site-verification" content="codeva-..." />' @input="saveSiteVerification">
+            <small>支持粘贴完整 meta 标签或只填 content 值；留空则不再输出验证 meta。</small>
+          </div>
+        </div>
+      </div>
+      <div v-if="isAdmin" class="card">
         <div class="card-header"><h3>网站统计</h3></div>
         <div class="card-body">
           <p class="hint">设置百度统计 ID，启用后将自动在所有前台页面嵌入百度统计脚本。</p>
@@ -156,6 +167,21 @@ function saveAnalytics() {
         body: { data: { baidu_tongji_id: analytics.baidu_tongji_id } }
       })
     } catch (e) { console.error('保存百度统计 ID 失败', e) }
+  }, 500)
+}
+// ── 搜索引擎验证 ──────────────────────────
+const siteVerification = reactive({ baiduSiteVerification: '' })
+let verificationTimer: any = null
+function saveSiteVerification() {
+  clearTimeout(verificationTimer)
+  verificationTimer = setTimeout(async () => {
+    try {
+      await $fetch('/api/admin/config', {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: { data: { baiduSiteVerification: siteVerification.baiduSiteVerification } }
+      })
+    } catch (e) { console.error('保存百度站点验证失败', e) }
   }, 500)
 }
 // ── 系统设置 ──────────────────────────────
@@ -297,6 +323,7 @@ onMounted(async () => {
       const s = d.systemData
       analytics.baidu_tongji_id = s.baidu_tongji_id || ''
       analytics.baidu_tongji_domains = s.baidu_tongji_domains || ''
+      siteVerification.baiduSiteVerification = s.baiduSiteVerification || ''
       sysSettings.allow_registration = s.allow_registration !== 'false'
 security.jwt_token_expiry = s.jwt_token_expiry || '7d'
       security.cookie_max_age = parseInt(s.cookie_max_age) || 604800
