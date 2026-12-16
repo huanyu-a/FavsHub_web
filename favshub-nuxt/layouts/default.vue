@@ -76,6 +76,19 @@ const siteDescription = computed(() => tdk.value?.siteDescription || '')
 const siteKeywords = computed(() => tdk.value?.siteKeywords || '')
 // 社交平台必须拿到绝对地址的分享图（1200x630，public/images/og-cover.png）
 const ogImageUrl = `${siteBaseUrl}/images/og-cover.png`
+// 搜索引擎读取的页面更新时间；按访问当日输出，跨天自动更新。
+const dateUpdate = new Date().toISOString().slice(0, 10)
+// 首页/公开页的结构化数据只使用静态字段，不把管理员可编辑的 TDK 原文拼进 script。
+const siteJsonLd = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'WebApplication',
+  name: 'FavsHub',
+  url: siteBaseUrl.endsWith('/') ? siteBaseUrl : `${siteBaseUrl}/`,
+  description: 'FavsHub 智能网址导航与书签管理工作台，一站式管理浏览器书签、工具导航与 AI 提示词。',
+  applicationCategory: 'UtilitiesApplication',
+  operatingSystem: 'Web',
+  inLanguage: 'zh-CN',
+}).replace(/</g, '\\u003c')
 
 useHead({
   link: [
@@ -97,6 +110,7 @@ useHead({
   meta: [
     { name: 'description', content: siteDescription },
     { name: 'keywords', content: siteKeywords },
+    { name: 'dateUpdate', content: dateUpdate },
     // Open Graph（全局默认值，页面级 useHead 可覆盖）
     { property: 'og:site_name', content: 'FavsHub' },
     { property: 'og:type', content: 'website' },
@@ -117,6 +131,12 @@ useHead({
     { name: 'twitter:image', content: ogImageUrl },
     { name: 'twitter:image:alt', content: siteTitle },
   ],
+  script: [
+    {
+      type: 'application/ld+json',
+      innerHTML: siteJsonLd,
+    },
+  ],
 })
 
 // 应用主题到 DOM（响应 store 变化）
@@ -135,4 +155,3 @@ if (import.meta.client) {
   initThemeWatchers()
 }
 </script>
-
