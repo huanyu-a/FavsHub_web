@@ -846,11 +846,11 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  flex: 1 1 180px;
   min-width: 0;
   font-size: 12px;
   color: var(--text-secondary);
 }
+.keys-add-row > .keys-add-field { flex: 1 1 180px; }
 .keys-add-field > span { font-weight: 600; }
 .keys-add-field em { color: var(--danger); font-style: normal; }
 .keys-add-field input,
