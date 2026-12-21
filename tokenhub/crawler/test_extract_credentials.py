@@ -185,6 +185,61 @@ class LayeredRegexTests(unittest.TestCase):
                     "https://freeapi.site/sk-" + "c" * 48):
             self.assertEqual([url], C.find_urls("看这个 " + url + " 挺好"), url)
 
+    def test_url_strips_glued_label_after_version_path(self):
+        """2026-12-21 live rows: ``/v1API`` / ``/v1Key`` / ``/v1key`` / ``/v1key:``.
+
+        The poster wrote ``API URL：https://api.kunyou.asia/v1API KEY：sk-…``
+        with no separator between the URL and the next label; URL_RE used to
+        swallow ``API``/``Key``/``key`` into base_url.
+        """
+        cases = {
+            "API URL：https://api.kunyou.asia/v1API KEY：" + _KEY:
+                ["https://api.kunyou.asia/v1"],
+            "API：https://yixiaomo.site/v1Key：" + _KEY:
+                ["https://yixiaomo.site/v1"],
+            "地址：https://api1.lblb.eu/v1key：" + _KEY:
+                ["https://api1.lblb.eu/v1"],
+            "key: " + _KEY + ": https://api.stepfun.com/step_plan/v1key: " + _KEY:
+                ["https://api.stepfun.com/step_plan/v1"],
+        }
+        for body, expected in cases.items():
+            self.assertEqual(expected, C.find_urls(body), body[:60])
+
+    def test_url_strips_glued_label_after_host(self):
+        """``…comkey`` / ``…storeapikey`` / ``…xyzkey:sk-…`` host-side glue."""
+        cases = {
+            "地址：https://sub.ip233.comkey：" + _KEY: ["https://sub.ip233.com"],
+            "baseurl: https://api.jinkundong.storeapikey: " + _KEY:
+                ["https://api.jinkundong.store"],
+            "https://api.daidaishou.xyzkey:" + _KEY:
+                ["https://api.daidaishou.xyz"],
+        }
+        for body, expected in cases.items():
+            self.assertEqual(expected, C.find_urls(body), body[:60])
+
+    def test_concatenated_urls_and_keys_are_split(self):
+        """Real tid 27174: key and next URL glued together on one line."""
+        body = (
+            "https://integrate.api.nvidia.com/v1" + _KEY
+            + "https://api.minimax.chat/v1" + _KEY
+            + "https://api.bluesminds.com" + _KEY
+            + "https://api.elisart.ru/v1"
+        )
+        self.assertEqual([
+            "https://integrate.api.nvidia.com/v1",
+            "https://api.minimax.chat/v1",
+            "https://api.bluesminds.com",
+            "https://api.elisart.ru/v1",
+        ], C.find_urls(body))
+
+    def test_url_with_real_key_path_or_label_suffix_is_not_mangled(self):
+        """Only the known glue shapes are trimmed; real path suffixes stay."""
+        for url in ("https://relay.example.test/v1/api",
+                    "https://relay.example.test/v1/keys",
+                    "https://relay.example.test/v1/models?key=abc",
+                    "https://api.casakey.example/v1"):
+            self.assertEqual([url], C.find_urls("看 " + url + " 用"), url)
+
 
 class PrefixHintTests(unittest.TestCase):
     def test_prefix_hints_map_to_provider_hosts(self):

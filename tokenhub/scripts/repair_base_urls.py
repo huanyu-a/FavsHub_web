@@ -1,36 +1,40 @@
 #!/usr/bin/env python
-"""Repair ``token_keys.base_url`` values corrupted by the pre-2026-10-09 URL regex.
+"""Repair ``token_keys.base_url`` values corrupted by URL/prose glue.
 
-Background
-----------
-``crawler/extract/credentials.py`` used to match URLs with
-``https?://[^\\s"'<>()\\[\\]{}]+`` -- a class that only stops at ASCII whitespace
-and a few brackets. Forum posts glue the key list onto the domain with full-width
-punctuation and no space::
+Two generations of corruption are handled:
 
-    https://xlai.pro，sk-576a…，sk-19fb…。一个key5并发
+1. **pre-2026-10-09 URL regex** (non-ASCII): forum posts glue the key list onto
+   the domain with full-width punctuation and no space::
 
-so ``base_url`` was stored as that whole prose fragment. Consequences measured on
-2026-10-09:
+       https://xlai.pro，sk-576a…，sk-19bf…。一个key5并发
 
-  * 58 ``probe_log`` rows died with ``UnicodeEncodeError: 'latin-1' codec can't
-    encode character '\\uff0c'`` -- urllib cannot put a full-width comma in a
-    request line -- so those keys could never be probed and sat at ``unknown``;
-  * the site rendered the fragment as the "API 地址", which is unusable;
-  * 10 of 11 probe-eligible rows were affected.
+   The regex was fixed (``URL_RE`` now stops at any non-ASCII code point).
+   This script still truncates such rows at the first non-ASCII character, as
+   the fixed regex would have done.
 
-The regex is fixed (``URL_RE`` now stops at any non-ASCII code point). This script
-repairs the rows already in the database: it truncates ``base_url`` at the first
-non-ASCII character and strips trailing ASCII sentence punctuation -- exactly the
-value the fixed regex would have extracted from the same text.
+2. **ASCII label / key glued onto the URL** (found 2026-12-21 on the live keys
+   page; the same text still occurs in older rows)::
+
+       API URL：https://api.kunyou.asia/v1API KEY：sk-…
+       地址：https://sub.ip233.comkey：sk-…
+       key: sk-…: https://api.stepfun.com/step_plan/v1key: sk-…
+       https://api.daidaishou.xyzkey:sk-…
+
+   ``extract.credentials._clean_url`` now strips these known glue shapes;
+   this script applies the same cleaner (single source of truth) to rows that
+   were stored before the fix.
+
+A URL whose cleaned form is still ambiguous (several URLs were concatenated
+without separators, e.g. tid 27174) is reported but **not** silently rewritten.
 
 Identity note
 -------------
-``token_keys`` is unique on ``(key_hash, base_url)``, so a repaired row is a NEW
-identity for the push layer: the next round INSERTs the corrected row and the
-site-side prune reconciliation removes the stale corrupt one (it is no longer in
-the crawler's ``keep`` list). The script aborts instead of guessing if a repair
-would collide with an existing ``(key_hash, base_url)``.
+``token_keys`` is unique on ``(key_hash, base_url)``, so a repaired row is a new
+identity for the push layer: the next round pushes the corrected row and the
+site-side prune removes the stale corrupt one (it is no longer in the crawler's
+``keep`` list). This script aborts instead of guessing if a repair would collide
+with an existing ``(key_hash, base_url)``. The site rows are also repaired in
+place by the operator (2026-12-21) so the address is correct immediately.
 
 Usage
 -----
@@ -51,9 +55,18 @@ DEFAULT_DB = Path(__file__).resolve().parent.parent / "crawler" / "data" / "toke
 #: Same set ``extract/credentials.py`` strips (``_URL_TRAILING``).
 TRAILING = ")]},.;:!>\"'`"
 
+# Make the crawler modules importable for the shared cleaner.  The crawler uses
+# top-level imports (``interfaces``), so its own directory is the import root.
+_CRAWLER_ROOT = str(Path(__file__).resolve().parent.parent / "crawler")
+if _CRAWLER_ROOT not in sys.path:
+    sys.path.insert(0, _CRAWLER_ROOT)
+
+from extract.credentials import find_urls  # noqa: E402
+from extract.provider import provider_for_base_url  # noqa: E402
+
 
 def clean_base_url(raw: str) -> str:
-    """Truncate at the first non-ASCII character, then strip ASCII punctuation."""
+    """Legacy step: truncate at the first non-ASCII char, then strip punctuation."""
     text = raw or ""
     cut = len(text)
     for index, character in enumerate(text):
@@ -61,6 +74,24 @@ def clean_base_url(raw: str) -> str:
             cut = index
             break
     return text[:cut].rstrip(TRAILING)
+
+
+def repair_base_url(raw: str) -> tuple[str, bool]:
+    """Return ``(candidate, ambiguous)`` for one stored base_url.
+
+    * non-ASCII prose fragments are cut first (legacy repair);
+    * the resulting text is scanned with the shared URL parser so new
+      glue-shapes (``/v1API`` / ``…comkey`` / ``…key:sk-…``) are cleaned;
+    * a value that yields ONE distinct URL is a safe replacement;
+    * zero or several URLs (no boundary info left) are not rewritten.
+    """
+    cleaned = clean_base_url(raw)
+    urls = find_urls(cleaned)
+    if len(urls) == 1:
+        return urls[0], False
+    if not urls:
+        return "", False
+    return cleaned, True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -80,26 +111,27 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rows = conn.execute(
             """
-            SELECT id, key_hash, base_url, verdict, source_tid
+            SELECT id, key_hash, base_url, provider, verdict, source_tid
             FROM token_keys
-            WHERE base_url != '' AND base_url GLOB '*[^ -~]*'
+            WHERE base_url != ''
             ORDER BY id
             """
         ).fetchall()
 
-        if not rows:
-            print("nothing to repair: every base_url is already ASCII-only")
-            return 0
-
-        plan: list[tuple[str, str]] = []
+        plan: list[tuple[sqlite3.Row, str]] = []
         conflicts: list[str] = []
+        ambiguous: list[sqlite3.Row] = []
         for row in rows:
-            fixed = clean_base_url(row["base_url"])
-            if not fixed or not fixed.startswith("http"):
-                print(f"  SKIP {row['id'][:8]} (nothing usable before the first "
-                      f"non-ASCII char): {row['base_url'][:60]!r}")
+            old = row["base_url"]
+            fixed, is_ambiguous = repair_base_url(old)
+            if is_ambiguous:
+                ambiguous.append(row)
                 continue
-            if fixed == row["base_url"]:
+            if not fixed or fixed == old:
+                continue
+            if not fixed.startswith("http"):
+                print(f"  SKIP {row['id'][:8]}: nothing usable before the first "
+                      f"non-ASCII char: {old[:60]!r}")
                 continue
             clash = conn.execute(
                 "SELECT id FROM token_keys WHERE key_hash = ? AND base_url = ?",
@@ -108,12 +140,16 @@ def main(argv: list[str] | None = None) -> int:
             if clash:
                 conflicts.append(f"{row['id'][:8]} -> {clash['id'][:8]} at {fixed}")
                 continue
-            plan.append((row["id"], fixed))
+            plan.append((row, fixed))
 
-        for row_id, fixed in plan:
-            row = next(r for r in rows if r["id"] == row_id)
-            print(f"  {row_id[:8]} tid={row['source_tid']:<6} verdict={row['verdict']:<8} "
-                  f"{row['base_url'][:52]!r} -> {fixed!r}")
+        for row, fixed in plan:
+            new_provider = provider_for_base_url(fixed) or row["provider"]
+            print(f"  {row['id'][:8]} tid={row['source_tid']:<6} verdict={row['verdict']:<10} "
+                  f"{row['base_url']!r} -> {fixed!r}  provider: {row['provider']!r} -> {new_provider!r}")
+
+        for row in ambiguous:
+            print(f"  SKIP {row['id'][:8]} tid={row['source_tid']}: several URLs in one stored value "
+                  f"(needs manual review): {row['base_url'][:70]!r}")
 
         if conflicts:
             print("\nABORT: repaired values would collide with existing rows "
@@ -128,9 +164,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         with conn:
-            for row_id, fixed in plan:
-                conn.execute("UPDATE token_keys SET base_url = ? WHERE id = ?",
-                             (fixed, row_id))
+            for row, fixed in plan:
+                new_provider = provider_for_base_url(fixed) or row["provider"]
+                conn.execute(
+                    "UPDATE token_keys SET base_url = ?, provider = ? WHERE id = ?",
+                    (fixed, new_provider, row["id"]),
+                )
         print(f"\napplied: {len(plan)} row(s) repaired")
         return 0
     finally:

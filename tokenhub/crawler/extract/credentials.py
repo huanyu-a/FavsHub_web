@@ -91,10 +91,57 @@ BEARER_RE = re.compile(r"(?i)\bbearer[ \t]+")
 #: sat at ``unknown`` forever (2026-10-09, 10 of 11 probe-eligible rows).
 #: A legal URL is ASCII-only (RFC 3986; non-ASCII must be percent-encoded), so
 #: ``\u0080`` onwards is never part of one.
-URL_RE = re.compile(r"https?://[^\s\"'<>()\[\]{}\u0080-\U0010FFFF]+")
+#:
+#: 2026-12-21：posts also glue the NEXT URL / key straight onto a URL with no
+#: separator (``…/v1sk-cpTES…https://api.minimax.chat/v1…``). The negative
+#: look-ahead stops the match before the next ``http(s)://`` so every URL in a
+#: concatenated run becomes its own candidate instead of one prose blob.
+URL_RE = re.compile(r"https?://(?:(?!https?://)[^\s\"'<>()\[\]{}\u0080-\U0010FFFF])+")
 
 #: Trailing sentence punctuation that URL_RE greedily absorbs.
 _URL_TRAILING = ")]},.;:!>\"'`"
+
+#: Labels posters glue straight after a URL without a space: ``…/v1API KEY：``,
+#: ``…/v1Key：``, ``…/step_plan/v1key:``, ``…comkey：``, ``…storeapikey: sk-``.
+#: Only the exact label spellings below are stripped - never an arbitrary
+#: suffix. A path-tail label is only stripped after a version segment
+#: (``/v1…``) so a real path ending in a word like ``key`` stays intact.
+_VERSION_PATH_TAIL_RE = re.compile(r"(/v\d+(?:\.\d+)?)([A-Za-z0-9_\-]+)$")
+_GLUED_PATH_LABELS = frozenset(("api", "apikey", "key"))
+
+#: Valid registrable suffixes that may be followed by a glued label. The list
+#: is deliberately conservative: ``sub.ip233.comkey`` -> ``sub.ip233.com`` and
+#: ``api.jinkundong.storeapikey`` -> ``api.jinkundong.store``, while a
+#: genuinely odd host such as ``apikey.casakey`` is left untouched.
+_GLUED_HOST_SUFFIXES = (
+    "com", "net", "org", "cn", "xyz", "store", "top", "site", "online", "live",
+    "icu", "cc", "me", "io", "ai", "info", "vip", "club", "tech", "app", "dev",
+    "pro", "cloud", "shop", "link", "one", "fun", "space", "life", "world",
+    "today", "news", "us", "uk", "de", "fr", "jp", "sg", "hk", "tw", "ru", "su",
+    "in", "is", "eu", "nl", "se", "no", "fi", "dk", "it", "pl", "br", "au", "ca",
+    "tv", "co", "biz", "website", "art", "work", "wiki", "games", "group", "style",
+    "ltd", "run", "ooo", "email", "id", "my", "la", "im", "to", "gg", "so",
+)
+_GLUED_HOST_LABEL_RE = re.compile(
+    r"(?i)^(?P<head>.*\.(?:%s))(?:apikey|key)$" % "|".join(_GLUED_HOST_SUFFIXES)
+)
+#: A credential pasted right after the host with no ``/`` (``…comsk-dr-…``).
+#: The vendor-specific prefixes are derived from the shared PREFIX_BASE_URL_HINTS
+#: (this module must not re-type credential patterns - see contract test); the
+#: generic relay prefixes cover the rest.
+_CREDENTIAL_PREFIXES = r"(?:%s|sk-|nvapi-|ghp_)" % "|".join(
+    re.escape(prefix) for prefix, _host in PREFIX_BASE_URL_HINTS
+)
+_GLUED_HOST_KEY_RE = re.compile(
+    r"(?i)^(?P<head>.*\.(?:%s))%s[A-Za-z0-9_\-]{10,}$"
+    % ("|".join(_GLUED_HOST_SUFFIXES), _CREDENTIAL_PREFIXES)
+)
+#: A credential pasted right after a version path (``…/v1sk-cp-…``).
+_GLUED_PATH_KEY_RE = re.compile(
+    r"(?i)^%s[A-Za-z0-9_\-]{10,}$" % _CREDENTIAL_PREFIXES
+)
+#: ``…xyzkey:sk-…`` / ``…v1key:sk-…`` - a colon right before a credential.
+_COLON_BEFORE_KEY_RE = re.compile(r":(?=%s)" % _CREDENTIAL_PREFIXES)
 
 #: 07 §8.1 / 02 §A.5 reply-gate placeholder pair. 02 §D.6: the aggregate API
 #: returns the *raw* post text, so a `[回复可见]...[/回复可见]` block can carry
@@ -144,7 +191,48 @@ def find_credentials(text: str) -> List[str]:
 
 
 def _clean_url(raw: str) -> str:
-    return raw.rstrip(_URL_TRAILING)
+    """Trim a URL candidate without ever inventing a new endpoint.
+
+    2026-12-21: forum posts glue the surrounding prose to the URL with no
+    separator. Three observed shapes are repaired (see the regex block above):
+
+    * ``…xyzkey:sk-…`` - a colon followed by a credential marks the boundary;
+    * ``https://sub.ip233.comkey`` / ``…storeapikey`` / ``…comsk-cp-…`` - a
+      label or credential appended to the host;
+    * ``…/v1API`` / ``…/v1Key`` / ``…/v1key`` / ``…/v1sk-cp-…`` - a label or
+      credential appended directly to a version path segment.
+
+    Ordinary paths/queries/ports that happen to contain ``key`` or ``sk-``
+    (e.g. the supported "URL 即 key" form) are deliberately left untouched.
+    """
+    url = (raw or "").rstrip(_URL_TRAILING)
+
+    # Colon glued straight before a credential is never part of the base URL.
+    cut = _COLON_BEFORE_KEY_RE.search(url)
+    if cut is not None:
+        url = url[:cut.start()].rstrip(_URL_TRAILING)
+
+    # Host-side glued label / credential (no path separator between host and it).
+    m = re.match(r"(?i)^(https?://)([^/?#]*)(.*)$", url)
+    if m:
+        scheme, authority, rest = m.groups()
+        host_label = _GLUED_HOST_LABEL_RE.match(authority)
+        if host_label:
+            authority = host_label.group("head")
+        else:
+            host_key = _GLUED_HOST_KEY_RE.match(authority)
+            if host_key:
+                authority = host_key.group("head")
+        url = scheme + authority + rest
+
+    # Version segment + glued label / credential: /v1API, /v1Key, /v1sk-cp-…
+    m = _VERSION_PATH_TAIL_RE.search(url)
+    if m:
+        tail = m.group(2)
+        if tail.lower() in _GLUED_PATH_LABELS or _GLUED_PATH_KEY_RE.match(tail):
+            url = url[:m.start(2)]
+
+    return url.rstrip(_URL_TRAILING)
 
 
 def find_urls(text: str) -> List[str]:
