@@ -150,6 +150,18 @@
         <i :class="copied ? 'ri-check-line' : (copyFailed ? 'ri-close-line' : 'ri-file-copy-line')"></i>
         {{ copied ? '已复制' : (copyFailed ? 'Key 已失效' : '复制 Key') }}
       </button>
+
+      <!-- 管理员：删除这条 Key（清理失效 / 录错的条目） -->
+      <button
+        v-if="canManage"
+        type="button"
+        class="keys-admin-del"
+        :disabled="deleting"
+        title="管理员：删除这条 Key"
+        @click="removeKey"
+      >
+        <i class="ri-delete-bin-line"></i>{{ deleting ? '删除中…' : '删除' }}
+      </button>
     </footer>
   </article>
 </template>
@@ -186,7 +198,34 @@ const props = defineProps<{
   keyRow: ITokenKeyRow
   /** 当前访客的投票方向（父组件批量补拉后传入；null/undefined = 未投或未知） */
   myVote?: 'up' | 'down' | null
+  /** 管理员（登录且 is_admin）才显示删除按钮 */
+  canManage?: boolean
 }>()
+
+const emit = defineEmits<{
+  deleted: [id: string]
+}>()
+
+/** 管理员删除：确认后走 DELETE /api/admin/token-keys/:id，成功后让父组件刷新列表 */
+const deleting = ref(false)
+async function removeKey() {
+  if (deleting.value) return
+  const name = props.keyRow.provider?.trim() || props.keyRow.key_masked || '这条 Key'
+  if (typeof window !== 'undefined' && !window.confirm(`确定删除「${name}」这条 Key？删除后不可恢复。`)) return
+  deleting.value = true
+  try {
+    await $fetch(`/api/admin/token-keys/${encodeURIComponent(props.keyRow.id)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    })
+    emit('deleted', props.keyRow.id)
+  } catch (err: any) {
+    const msg = String(err?.data?.data?.error || err?.data?.error || err?.data?.message || err?.message || '删除失败')
+    window.alert(`删除失败：${msg}`)
+  } finally {
+    deleting.value = false
+  }
+}
 
 /** C 类（回帖指引）行没有 key，主体与脚部整体换形 */
 const isGuide = computed(() => props.keyRow.source === 'reply_visible_guide')
@@ -321,6 +360,7 @@ const SOURCE_META: Record<string, { label: string; cls: string }> = {
   post: { label: '帖子直提取', cls: 'src-ok' },
   aggregator_leak: { label: '聚合源泄漏', cls: 'src-muted' },
   reply_visible_guide: { label: '回帖解锁指引', cls: 'src-info' },
+  manual: { label: '手动添加', cls: 'src-info' },
 }
 const sourceMeta = computed(() => {
   return SOURCE_META[props.keyRow.source] || { label: props.keyRow.source || '未知来源', cls: 'src-muted' }
@@ -813,6 +853,32 @@ onUnmounted(() => {
   color: var(--danger);
 }
 .keys-vote-count { font-weight: 600; }
+
+/* ── 管理员删除按钮：低调的描边按钮，只在 isAdmin 时出现 ── */
+.keys-admin-del {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--border);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.keys-admin-del:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.keys-admin-del:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.keys-admin-del:disabled { opacity: 0.6; cursor: not-allowed; }
+.keys-admin-del i { font-size: 13px; }
 
 /* ── 移动端：主按钮整行、时间行可换行（768px 与 keys 页断点一致） ── */
 @media (max-width: 480px) {

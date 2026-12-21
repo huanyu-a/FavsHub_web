@@ -65,8 +65,19 @@
               探测确认有效 <b>{{ validCount }}</b> 条。一键复制，填入任意 OpenAI 兼容客户端即可使用。
             </p>
           </div>
-          <div class="keys-hero-badge" title="爬虫定时任务每 3 小时运行一轮">
-            <span class="keys-hero-dot"></span> 每 3 小时自动探测
+          <div class="keys-hero-side">
+            <div class="keys-hero-badge" title="爬虫定时任务每 3 小时运行一轮">
+              <span class="keys-hero-dot"></span> 每 3 小时自动探测
+            </div>
+            <button
+              v-if="authStore.isAdmin"
+              type="button"
+              class="keys-add-btn"
+              title="管理员：手动添加一条 Key"
+              @click="openAddKey"
+            >
+              <i class="ri-add-line"></i> 手动添加 Key
+            </button>
           </div>
         </section>
 
@@ -146,6 +157,8 @@
             :key="k.id"
             :key-row="k"
             :my-vote="myVotes[k.id] || null"
+            :can-manage="authStore.isAdmin"
+            @deleted="onKeyDeleted"
           />
         </div>
 
@@ -157,6 +170,83 @@
         </div>
       </template>
 
+      <div v-if="toastMessage" class="keys-toast" role="status">{{ toastMessage }}</div>
+
+      <!-- 管理员：手动添加 Key（页面右上入口，仅 isAdmin 可见） -->
+      <Teleport to="body">
+        <div
+          v-if="showAddKey"
+          class="keys-modal-mask"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="keys-add-title"
+          @click.self="closeAddKey"
+        >
+          <div class="keys-modal-panel">
+            <header class="keys-modal-head">
+              <h2 id="keys-add-title" class="keys-modal-title">
+                <i class="ri-key-2-line"></i> 手动添加 Key
+              </h2>
+              <button type="button" class="keys-modal-close" aria-label="关闭" title="关闭" @click="closeAddKey">
+                <i class="ri-close-line"></i>
+              </button>
+            </header>
+            <form class="keys-add-form" @submit.prevent="submitAddKey">
+              <label class="keys-add-field">
+                <span>服务商 <em>*</em></span>
+                <input v-model="addForm.provider" type="text" placeholder="如 apifuli.com" maxlength="60" required>
+              </label>
+              <label class="keys-add-field">
+                <span>API 地址 <em>*</em></span>
+                <input v-model="addForm.base_url" type="text" placeholder="如 https://apifuli.com/v1" maxlength="500" required>
+                <small>要带 /v1，是 OpenAI 兼容的 Base URL。</small>
+              </label>
+              <label class="keys-add-field">
+                <span>API Key <em>*</em></span>
+                <input
+                  v-model="addForm.key_plain"
+                  type="text"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  placeholder="粘贴完整明文 Key"
+                  maxlength="200"
+                  required
+                >
+                <small>明文只保存到数据库，列表只显示脱敏形态、复制时按需取明文。</small>
+              </label>
+              <label class="keys-add-field">
+                <span>模型</span>
+                <input v-model="addForm.models" type="text" placeholder="逗号分隔，如 gpt-6.1-sol, gpt-6.2-sol" maxlength="500">
+                <small>可不填；最多 20 个。</small>
+              </label>
+              <div class="keys-add-row">
+                <label class="keys-add-field">
+                  <span>状态</span>
+                  <select v-model="addForm.verdict">
+                    <option value="valid">有效（已自测可用）</option>
+                    <option value="unknown">未知（待验证）</option>
+                    <option value="limited">受限可用</option>
+                    <option value="quota">额度受限</option>
+                  </select>
+                </label>
+                <label class="keys-add-field">
+                  <span>来源链接（可选）</span>
+                  <input v-model="addForm.source_url" type="text" placeholder="https://..." maxlength="500">
+                </label>
+              </div>
+              <p v-if="addError" class="keys-add-error" role="alert">{{ addError }}</p>
+              <div class="keys-modal-actions">
+                <button type="button" class="keys-btn-ghost" :disabled="addSaving" @click="closeAddKey">取消</button>
+                <button type="submit" class="keys-btn-primary" :disabled="addSaving">
+                  {{ addSaving ? '保存中…' : '保存并发布' }}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </Teleport>
+
       <BackToTop />
     </main>
 
@@ -166,12 +256,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import TokenKeyCard from '~/components/tokens/TokenKeyCard.vue'
 import BackToTop from '~/components/BackToTop.vue'
 import SiteFooter from '~/components/common/SiteFooter.vue'
+import { useAuthStore } from '~/stores/auth'
 
 definePageMeta({ layout: 'default' })
+
+// 仅 isAdmin 才显示「手动添加 Key」和卡片上的删除按钮；接口层另有 requireAdmin 兜底
+const authStore = useAuthStore()
 
 // 与 components/tokens/TokenKeyCard.vue 各自维护同构接口（照 index.vue / TokenDealCard.vue 的既有惯例）；
 // 字段 = F3 GET /api/token-keys 白名单（docs/08 §4.2 + 2026-10-08 增量 key_plain/post_time），
@@ -255,9 +349,12 @@ const limit = 24
 
 let providerTimeout: ReturnType<typeof setTimeout>
 
+// 管理端改动（手动添加 / 删除）后用它绕开 "/api/token-keys" 的 public max-age=300 浏览器缓存
+const bust = ref(0)
+
 // 服务端预取 + 客户端复用，避免 SSR 空白闪烁（照 index.vue:268-273）
 const { data, refresh, pending, error } = await useFetch<IKeysResponse>('/api/token-keys', {
-  query: { page, limit, verdict, provider },
+  query: { page, limit, verdict, provider, _b: bust },
   server: true,
   lazy: false,
   getCachedData: (key, nuxtApp) => nuxtApp.payload?.data?.[key],
@@ -354,8 +451,99 @@ function nextPage() {
 // 翻页 / 筛选变化自动重新请求（照 index.vue:338；provider 经 debounce 改写后同批触发一次）
 watch([page, verdict, provider], () => refresh())
 
+// ── 管理端：手动添加 / 删除福利 Key（2026-12-21）────────────────────────
+// 入口只对 isAdmin 显示；真正的鉴权在 /api/admin/token-keys（requireAdmin）。
+const showAddKey = ref(false)
+const addSaving = ref(false)
+const addError = ref('')
+const toastMessage = ref('')
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+const addForm = reactive({
+  provider: '',
+  base_url: '',
+  key_plain: '',
+  models: '',
+  verdict: 'valid',
+  source_url: '',
+})
+
+function showToast(message: string) {
+  toastMessage.value = message
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { toastMessage.value = '' }, 2400)
+}
+
+function openAddKey() {
+  if (!authStore.isAdmin) return
+  addError.value = ''
+  showAddKey.value = true
+}
+
+function closeAddKey() {
+  if (addSaving.value) return
+  showAddKey.value = false
+}
+
+function resetAddForm() {
+  addForm.provider = ''
+  addForm.base_url = ''
+  addForm.key_plain = ''
+  addForm.models = ''
+  addForm.verdict = 'valid'
+  addForm.source_url = ''
+}
+
+async function reloadAfterManage() {
+  bust.value = Date.now()
+  await refresh()
+  await loadMyVotes()
+}
+
+async function submitAddKey() {
+  if (addSaving.value) return
+  addError.value = ''
+  const provider = addForm.provider.trim()
+  const baseUrl = addForm.base_url.trim()
+  const keyPlain = addForm.key_plain.trim()
+  if (!provider) { addError.value = '请填写服务商'; return }
+  if (!/^https?:\/\//i.test(baseUrl)) { addError.value = 'API 地址需以 http:// 或 https:// 开头'; return }
+  if (!keyPlain) { addError.value = '请填写 API Key'; return }
+  addSaving.value = true
+  try {
+    await $fetch('/api/admin/token-keys', {
+      method: 'POST',
+      credentials: 'include',
+      body: {
+        provider,
+        base_url: baseUrl,
+        key_plain: keyPlain,
+        models: addForm.models.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean),
+        verdict: addForm.verdict,
+        source_url: addForm.source_url.trim() || undefined,
+      },
+    })
+    resetAddForm()
+    showAddKey.value = false
+    showToast('已添加 Key')
+    if (page.value !== 1) page.value = 1 // 新 Key 按收录时间倒序，在第一页
+    await reloadAfterManage()
+  } catch (err: any) {
+    addError.value = String(
+      err?.data?.data?.error || err?.data?.error || err?.data?.message || err?.message || '保存失败，请稍后重试',
+    )
+  } finally {
+    addSaving.value = false
+  }
+}
+
+async function onKeyDeleted() {
+  showToast('已删除')
+  await reloadAfterManage()
+}
+
 onUnmounted(() => {
   clearTimeout(providerTimeout)
+  clearTimeout(toastTimer)
 })
 </script>
 
@@ -548,6 +736,182 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .keys-hero-dot { animation: none; }
 }
+
+/* ── 管理员：手动添加 Key 入口 / 弹窗 / 轻提示 ── */
+.keys-hero-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.keys-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 0.5px solid var(--primary);
+  background: var(--primary);
+  color: var(--text-inverse);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.keys-add-btn:hover {
+  background: var(--primary-hover);
+  box-shadow: var(--shadow-sm);
+}
+.keys-add-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.keys-add-btn i { font-size: 14px; }
+.keys-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  z-index: 1100;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  border: 0.5px solid var(--border);
+  box-shadow: var(--shadow-md);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.keys-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.keys-modal-panel {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  background: var(--surface-raised);
+  border: 0.5px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+  padding: 20px;
+}
+.keys-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.keys-modal-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.keys-modal-title i { color: var(--primary); font-size: 17px; }
+.keys-modal-close {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 20px;
+  cursor: pointer;
+}
+.keys-modal-close:hover { background: var(--surface-hover); color: var(--text-primary); }
+.keys-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.keys-add-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.keys-add-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.keys-add-field > span { font-weight: 600; }
+.keys-add-field em { color: var(--danger); font-style: normal; }
+.keys-add-field input,
+.keys-add-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+.keys-add-field input:focus,
+.keys-add-field select:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--primary-light);
+}
+.keys-add-field input::placeholder { color: var(--text-tertiary); }
+.keys-add-field small {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.keys-add-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+.keys-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.keys-btn-ghost,
+.keys-btn-primary {
+  padding: 8px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.keys-btn-ghost {
+  border: 0.5px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+}
+.keys-btn-ghost:hover { background: var(--surface-hover); color: var(--text-primary); }
+.keys-btn-primary {
+  border: 0.5px solid var(--primary);
+  background: var(--primary);
+  color: var(--text-inverse);
+  font-weight: 600;
+}
+.keys-btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+.keys-btn-primary:disabled,
+.keys-btn-ghost:disabled { opacity: 0.6; cursor: not-allowed; }
+.keys-btn-ghost:focus-visible,
+.keys-btn-primary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* ── ⓪.5 三步上手 ── */
 .keys-howto {

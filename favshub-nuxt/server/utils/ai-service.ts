@@ -1169,8 +1169,8 @@ export const KEY_LIMITS = {
   models: 20,
 } as const
 
-/** source 枚举（07 §8.4 / crawler interfaces.py:60-72） */
-const KEY_SOURCES = ['post', 'aggregator_leak', 'reply_visible_guide'] as const
+/** source 枚举（07 §8.4 / crawler interfaces.py:60-72）+ manual（2026-12-21 管理端手动添加） */
+const KEY_SOURCES = ['post', 'aggregator_leak', 'reply_visible_guide', 'manual'] as const
 
 /** confidence 枚举（(key, base_url) 配对置信度，07 §8.2） */
 const KEY_CONFIDENCES = ['high', 'medium', 'low'] as const
@@ -1546,6 +1546,9 @@ export interface TokenKeyIdentity {
  *
  * 权限：仅管理员 PAT（端点层已判 delete scope + isUserAdmin，此处再判一次防御纵深）。
  * 返回 { deleted }；审计由 defineAiHandler 统一记录（不含请求体）。
+ *
+ * 2026-12-21：`source='manual'`（管理端「手动添加 Key」）不归爬虫管，对账清理永不删它们。
+ * 否则爬虫每轮的 keep 列表里没有手动录入的 Key，下一轮 prune 会把它们全部清掉。
  */
 export function pruneTokenKeys(db: DB, userId: number, keep: TokenKeyIdentity[]) {
   if (!isUserAdmin(db, userId)) {
@@ -1564,7 +1567,7 @@ export function pruneTokenKeys(db: DB, userId: number, keep: TokenKeyIdentity[])
   let deleted = 0
   db.transaction(() => {
     const rows = db.prepare(
-      "SELECT id, key_hash, base_url FROM token_keys WHERE deal_status = 'published'",
+      "SELECT id, key_hash, base_url FROM token_keys WHERE deal_status = 'published' AND source != 'manual'",
     ).all() as Array<{ id: string, key_hash: string, base_url: string }>
     const stale = rows.filter(r => !known.has(`${r.key_hash}\u0000${r.base_url ?? ''}`))
     for (const r of stale) {

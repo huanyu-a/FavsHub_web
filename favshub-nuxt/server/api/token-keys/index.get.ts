@@ -96,13 +96,14 @@ export default defineEventHandler((event) => {
   const total = (db.prepare(`SELECT COUNT(*) AS total FROM token_keys WHERE ${whereClause}`)
     .get(...params) as { total: number }).total
 
-  // 排序固定一条（docs/08 §4.2）：B 类（post）优先于指引；verdict 权重把「确认可用」
-  // 的行排到最前（看板的核心诉求是拿到能用的 key），同级再按收录时间倒序
+  // 排序固定一条（docs/08 §4.2）：B 类（post / 管理端手动添加 manual）优先于指引；
+  // verdict 权重把「确认可用」的行排到最前（看板的核心诉求是拿到能用的 key），
+  // 同级再按收录时间倒序
   const rows = db.prepare(`
     SELECT ${KEY_FIELDS}
     FROM token_keys
     WHERE ${whereClause}
-    ORDER BY (source = 'post') DESC,
+    ORDER BY (source IN ('post', 'manual')) DESC,
       CASE verdict WHEN 'valid' THEN 0 WHEN 'quota' THEN 1 WHEN 'limited' THEN 2 ELSE 3 END,
       first_seen_at DESC, id
     LIMIT ? OFFSET ?
