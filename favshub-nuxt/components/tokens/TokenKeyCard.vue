@@ -63,9 +63,19 @@
       <span class="keys-badge" :class="verdictMeta.cls">{{ verdictMeta.label }}</span>
       <span class="keys-badge" :class="confidenceMeta.cls">{{ confidenceMeta.label }}</span>
       <!-- 社交证明：复制热度（copy 端点 +1，站点本地计数）。仅 >0 时显示，
-           避免「已复制 0 次」这种反向劝退的文案 -->
-      <span v-if="copyHeat" class="keys-badge is-heat" :title="`累计被复制 ${props.keyRow.copy_count} 次`">
-        <i class="ri-fire-line"></i>已复制 {{ props.keyRow.copy_count }} 次
+           避免「已复制 0 次」这种反向劝退的文案；图标 + 数字，详情放 title -->
+      <span v-if="copyHeat" class="keys-badge is-heat" :title="`累计被复制 ${props.keyRow.copy_count} 次`" :aria-label="`累计被复制 ${props.keyRow.copy_count} 次`">
+        <i class="ri-file-copy-line"></i>{{ props.keyRow.copy_count }}
+      </span>
+      <!-- 探测新鲜度：紧贴状态徽标，图标 + 最短相对时间；完整说明放 title -->
+      <span
+        v-if="mounted && probeFreshness"
+        class="keys-badge keys-fresh"
+        :class="{ 'is-stale': probeFreshness.stale }"
+        :title="probeFreshness.title"
+        :aria-label="probeFreshness.title"
+      >
+        <i :class="probeFreshness.stale ? 'ri-alarm-warning-line' : 'ri-time-line'"></i>{{ probeFreshness.short }}
       </span>
     </div>
 
@@ -127,22 +137,11 @@
         <i class="ri-chat-3-line"></i>去论坛回复领取
       </a>
 
-      <!-- 底部末行：探测新鲜度与复制/请求一次/删除同排（空间不够时整组换行） -->
+      <!-- 底部末行：复制/请求一次/删除操作组（空间不够时整组换行） -->
       <div
-        v-if="(!isGuide && mounted && probeFreshness) || (!isGuide && copyable) || canManage"
+        v-if="(!isGuide && copyable) || canManage"
         class="keys-foot-end"
       >
-        <!-- 探测新鲜度：本页核心承诺「key 是最近探过的」；>24h 变灰提示结论可能已失效。
-             mounted 门控：Date.now() 相对时间在 SSR/hydration 间可能跨桶，仅客户端渲染 -->
-        <span
-          v-if="!isGuide && mounted && probeFreshness"
-          class="keys-fresh"
-          :class="{ 'is-stale': probeFreshness.stale }"
-          :title="probeFreshness.stale ? '超过 24 小时未复探，结论可能已失效' : '最近一次探测时间'"
-        >
-          <i :class="probeFreshness.stale ? 'ri-alarm-warning-line' : 'ri-flashlight-line'"></i>{{ probeFreshness.text }}
-        </span>
-
         <!-- B 类底部操作组：复制 / 请求一次 /（管理员）删除，整体换行，避免按钮被拆散 -->
         <div v-if="(!isGuide && copyable) || canManage" class="keys-actions">
           <!-- B 类：主按钮「复制完整 Key」（明文仅进剪贴板，不在页面渲染；失效行给红反馈） -->
@@ -505,7 +504,7 @@ const timeText = computed(() => {
   return probed ? `探测 ${probed}` : ''
 })
 
-/** 探测新鲜度：相对时间（刚刚 / N 分钟前 / N 小时前 / N 天前）+ 过期标记。
+/** 探测新鲜度：最短相对时间（刚刚 / N 分钟前 / N 小时前 / N 天前）+ 过期标记。
     这是本页的核心承诺——「key 是最近探过的」。用 Date.now() 计算，SSR 与客户端
     的 now 相差秒级，但相对文案对分钟级抖动不敏感（60s 内都是「刚刚」），
     且只影响一个 <span> 文本，不会造成结构性 mismatch。 */
@@ -513,13 +512,18 @@ const probeFreshness = computed(() => {
   const ts = props.keyRow.last_probe_at
   if (!ts || ts <= 0) return null
   const diffMin = Math.floor((Date.now() / 1000 - ts) / 60)
-  let text: string
-  if (diffMin < 1) text = '刚刚探测'
-  else if (diffMin < 60) text = `${diffMin} 分钟前探测`
-  else if (diffMin < 24 * 60) text = `${Math.floor(diffMin / 60)} 小时前探测`
-  else text = `${Math.floor(diffMin / (24 * 60))} 天前探测`
+  let short: string
+  if (diffMin < 1) short = '刚刚'
+  else if (diffMin < 60) short = `${diffMin} 分钟前`
+  else if (diffMin < 24 * 60) short = `${Math.floor(diffMin / 60)} 小时前`
+  else short = `${Math.floor(diffMin / (24 * 60))} 天前`
+  const stale = diffMin >= 24 * 60
   // > 24h 视为过期：徽标变灰提示「结论可能已失效」
-  return { text, stale: diffMin >= 24 * 60 }
+  return {
+    short,
+    stale,
+    title: stale ? `超过 24 小时未复探，结论可能已失效（${short}）` : `最近一次探测：${short}`,
+  }
 })
 
 /** 客户端门控（与 useMobile/onNuxtReady 同纪律）：Date.now() 在 SSR 与 hydration
