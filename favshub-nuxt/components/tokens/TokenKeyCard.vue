@@ -116,17 +116,6 @@
       <span v-if="!isGuide && timeText" class="keys-time">
         <i class="ri-time-line"></i>{{ timeText }}
       </span>
-      <!-- 探测新鲜度：本页核心承诺「key 是最近探过的」；>24h 变灰提示结论可能已失效。
-           mounted 门控：Date.now() 相对时间在 SSR/hydration 间可能跨桶，仅客户端渲染 -->
-      <span
-        v-if="!isGuide && mounted && probeFreshness"
-        class="keys-fresh"
-        :class="{ 'is-stale': probeFreshness.stale }"
-        :title="probeFreshness.stale ? '超过 24 小时未复探，结论可能已失效' : '最近一次探测时间'"
-      >
-        <i :class="probeFreshness.stale ? 'ri-alarm-warning-line' : 'ri-flashlight-line'"></i>{{ probeFreshness.text }}
-      </span>
-
       <!-- C 类：主按钮「去论坛回复领取」（与原帖同一 source_url，按钮强化 CTA） -->
       <a
         v-if="isGuide && safeSourceUrl"
@@ -138,46 +127,63 @@
         <i class="ri-chat-3-line"></i>去论坛回复领取
       </a>
 
-      <!-- B 类底部操作组：复制 / 请求一次 /（管理员）删除，整体换行，避免按钮被拆散 -->
-      <div v-if="(!isGuide && copyable) || canManage" class="keys-actions">
-        <!-- B 类：主按钮「复制完整 Key」（明文仅进剪贴板，不在页面渲染；失效行给红反馈） -->
-        <button
-          v-if="!isGuide && copyable"
-          type="button"
-          class="keys-copy-main"
-          :class="{ 'is-done': copied, 'is-failed': copyFailed }"
-          :aria-label="copyFailed ? 'Key 已失效' : '复制完整 Key'"
-          @click="copyKey"
+      <!-- 底部末行：探测新鲜度与复制/请求一次/删除同排（空间不够时整组换行） -->
+      <div
+        v-if="(!isGuide && mounted && probeFreshness) || (!isGuide && copyable) || canManage"
+        class="keys-foot-end"
+      >
+        <!-- 探测新鲜度：本页核心承诺「key 是最近探过的」；>24h 变灰提示结论可能已失效。
+             mounted 门控：Date.now() 相对时间在 SSR/hydration 间可能跨桶，仅客户端渲染 -->
+        <span
+          v-if="!isGuide && mounted && probeFreshness"
+          class="keys-fresh"
+          :class="{ 'is-stale': probeFreshness.stale }"
+          :title="probeFreshness.stale ? '超过 24 小时未复探，结论可能已失效' : '最近一次探测时间'"
         >
-          <i :class="copied ? 'ri-check-line' : (copyFailed ? 'ri-close-line' : 'ri-file-copy-line')"></i>
-          {{ copied ? '已复制' : (copyFailed ? 'Key 已失效' : '复制 Key') }}
-        </button>
+          <i :class="probeFreshness.stale ? 'ri-alarm-warning-line' : 'ri-flashlight-line'"></i>{{ probeFreshness.text }}
+        </span>
 
-        <!-- B 类：请求一次（系统内置 prompt，真实生成请求；通过后标回有效） -->
-        <button
-          v-if="!isGuide && copyable"
-          type="button"
-          class="keys-test-btn"
-          :class="`is-${testState}`"
-          :disabled="testState === 'testing'"
-          :title="testState === 'ok' ? '最近一次真实请求通过' : (testState === 'fail' ? '最近一次真实请求未通过' : '发送一次系统内置的真实请求')"
-          @click="testKeyOnce"
-        >
-          <i :class="testState === 'testing' ? 'ri-loader-4-line' : (testState === 'ok' ? 'ri-checkbox-circle-line' : (testState === 'fail' ? 'ri-error-warning-line' : 'ri-send-plane-line'))"></i>
-          {{ testState === 'testing' ? '请求中…' : '请求一次' }}
-        </button>
+        <!-- B 类底部操作组：复制 / 请求一次 /（管理员）删除，整体换行，避免按钮被拆散 -->
+        <div v-if="(!isGuide && copyable) || canManage" class="keys-actions">
+          <!-- B 类：主按钮「复制完整 Key」（明文仅进剪贴板，不在页面渲染；失效行给红反馈） -->
+          <button
+            v-if="!isGuide && copyable"
+            type="button"
+            class="keys-copy-main"
+            :class="{ 'is-done': copied, 'is-failed': copyFailed }"
+            :aria-label="copyFailed ? 'Key 已失效' : '复制完整 Key'"
+            @click="copyKey"
+          >
+            <i :class="copied ? 'ri-check-line' : (copyFailed ? 'ri-close-line' : 'ri-file-copy-line')"></i>
+            {{ copied ? '已复制' : (copyFailed ? 'Key 已失效' : '复制 Key') }}
+          </button>
 
-        <!-- 管理员：删除这条 Key（清理失效 / 录错的条目） -->
-        <button
-          v-if="canManage"
-          type="button"
-          class="keys-admin-del"
-          :disabled="deleting"
-          title="管理员：删除这条 Key"
-          @click="removeKey"
-        >
-          <i class="ri-delete-bin-line"></i>{{ deleting ? '删除中…' : '删除' }}
-        </button>
+          <!-- B 类：请求一次（系统内置 prompt，真实生成请求；通过后标回有效） -->
+          <button
+            v-if="!isGuide && copyable"
+            type="button"
+            class="keys-test-btn"
+            :class="`is-${testState}`"
+            :disabled="testState === 'testing'"
+            :title="testState === 'ok' ? '最近一次真实请求通过' : (testState === 'fail' ? '最近一次真实请求未通过' : '发送一次系统内置的真实请求')"
+            @click="testKeyOnce"
+          >
+            <i :class="testState === 'testing' ? 'ri-loader-4-line' : (testState === 'ok' ? 'ri-checkbox-circle-line' : (testState === 'fail' ? 'ri-error-warning-line' : 'ri-send-plane-line'))"></i>
+            {{ testState === 'testing' ? '请求中…' : '请求一次' }}
+          </button>
+
+          <!-- 管理员：删除这条 Key（清理失效 / 录错的条目） -->
+          <button
+            v-if="canManage"
+            type="button"
+            class="keys-admin-del"
+            :disabled="deleting"
+            title="管理员：删除这条 Key"
+            @click="removeKey"
+          >
+            <i class="ri-delete-bin-line"></i>{{ deleting ? '删除中…' : '删除' }}
+          </button>
+        </div>
       </div>
     </footer>
 
@@ -840,12 +846,21 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 
-.keys-actions {
+.keys-foot-end {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
   margin-left: auto;
+  max-width: 100%;
+}
+
+.keys-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: 0;
 }
 
 /* B 类复制主按钮：主色实底 CTA（对齐 C 类 keys-cta 等位） */
@@ -1010,8 +1025,13 @@ onUnmounted(() => {
     margin-left: 0;
     margin-top: 2px;
   }
-  .keys-actions {
+  .keys-foot-end {
     width: 100%;
+    margin-left: 0;
+  }
+  .keys-actions {
+    width: auto;
+    flex: 1 1 auto;
     margin-left: 0;
   }
   .keys-actions .keys-copy-main,
