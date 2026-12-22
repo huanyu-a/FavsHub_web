@@ -33,7 +33,9 @@ plaintext key is only placed in the Authorization header of the request.
 """
 from __future__ import annotations
 
+import base64
 import json
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,7 +53,8 @@ RESPONSES_MAX_OUTPUT_TOKENS = 32
 #: Per base URL: try at most this many models (first two model ids, then models
 #: mentioned by the post, then a tiny generic fallback only when nothing is known).
 MAX_MODEL_CANDIDATES = 2
-MAX_BODY_BYTES = 262_144
+#: Image responses may include a ~400 KB base64 PNG.  Keep the cap bounded.
+MAX_BODY_BYTES = 2_000_000
 DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/128.0 Safari/537.36"
@@ -243,7 +246,7 @@ class RealRequestVerifier:
     """
 
     def __init__(self, cfg: Any = None, transport: Optional[Transport] = None,
-                 timeout: float = 20.0) -> None:
+                 timeout: float = 30.0) -> None:
         self.cfg = cfg
         self.timeout = float(timeout)
         self.ua = str(getattr(cfg, "ua", "") or DEFAULT_UA)
@@ -275,13 +278,24 @@ class RealRequestVerifier:
         except Exception as exc:  # transport errors never raise from the verifier
             return 0, "", f"{type(exc).__name__}: {exc}"
 
-    def _headers(self, key: str, accept: str) -> Dict[str, str]:
-        return {
+    def _headers(self, key: str, accept: str, url: str = "") -> Dict[str, str]:
+        headers = {
             "Authorization": "Bearer " + key,
             "User-Agent": self.ua,
             "Accept": accept,
             "Content-Type": "application/json",
         }
+        # OpenCode Go requires a per-conversation session header in addition
+        # to its oc_ service-account key; without it every inference request is
+        # rejected with 400 MissingSessionID even though /models returns 200.
+        # A random local session id is enough for this one-shot verification.
+        try:
+            host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        except ValueError:
+            host = ""
+        if host == "opencode.ai" or host.endswith(".opencode.ai"):
+            headers["x-opencode-session"] = "ses_" + uuid.uuid4().hex
+        return headers
 
     @staticmethod
     def _clean_detail(text: str, key: str, limit: int = 180) -> str:
@@ -299,7 +313,8 @@ class RealRequestVerifier:
         model names.
         """
         status, ctype, text = self.transport(
-            "GET", base + "/models", self._headers(key, "application/json"), None
+            "GET", base + "/models",
+            self._headers(key, "application/json", base + "/models"), None
         )
         if status == 0:
             return [], (status, ctype, text)
@@ -326,6 +341,23 @@ class RealRequestVerifier:
                 out.append(model_id)
         if not out:
             out = list(FALLBACK_MODELS)
+        return out[:MAX_MODEL_CANDIDATES]
+
+    @staticmethod
+    def _looks_image_model(model_id: str) -> bool:
+        low = model_id.lower()
+        return any(marker in low for marker in (
+            "gpt-image", "image-", "-image", "dall-e", "dall_", "flux",
+            "seedream", "stable-diffusion", "imagen", "midjourney",
+            "nano-banana", "seedance", "kling", "veo",
+        ))
+
+    def _image_models_for(self, ids: Sequence[str], pair: CredentialPair) -> List[str]:
+        out: List[str] = []
+        for model_id in list(ids) + list(getattr(pair, "models", ()) or ()):
+            model_id = str(model_id or "").strip()
+            if model_id and model_id not in out and self._looks_image_model(model_id):
+                out.append(model_id)
         return out[:MAX_MODEL_CANDIDATES]
 
     @staticmethod
@@ -372,7 +404,7 @@ class RealRequestVerifier:
         }, ensure_ascii=False).encode("utf-8")
         status, ctype, text = self.transport(
             "POST", base + "/chat/completions",
-            self._headers(key, "application/json"), body,
+            self._headers(key, "application/json", base + "/chat/completions"), body,
         )
         if not (200 <= status < 300):
             s, code, detail = self._failure(status, ctype, text, key)
@@ -413,7 +445,7 @@ class RealRequestVerifier:
         }, ensure_ascii=False).encode("utf-8")
         status, ctype, text = self.transport(
             "POST", base + "/responses",
-            self._headers(key, "text/event-stream"), body,
+            self._headers(key, "text/event-stream", base + "/responses"), body,
         )
         if not (200 <= status < 300):
             s, code, detail = self._failure(status, ctype, text, key)
@@ -449,6 +481,60 @@ class RealRequestVerifier:
             "no %r in response output: %r" % (EXPECTED_WORD, output_text[:120]), key
         )
 
+    def _try_images(self, base: str, key: str, model: str) -> Tuple[bool, int, str, str]:
+        """Verify an image-only relay with one minimal OpenAI Images request.
+
+        PixelGate (nel.de5.net) and similar relays expose only
+        ``POST /v1/images/generations``; chat/completions answers
+        model_not_found even for a valid key.  A real image payload (base64
+        image with a valid PNG/JPEG/GIF/WebP magic, or an http(s) URL) is the
+        only accepted proof.  The generated image is never stored or logged.
+        """
+        body = json.dumps({
+            "model": model,
+            "prompt": "A tiny solid red circle centered on a white background. Minimal, simple.",
+            "n": 1,
+            "size": "1024x1024",
+        }, ensure_ascii=False).encode("utf-8")
+        url = base + "/images/generations"
+        status, ctype, text = self.transport(
+            "POST", url, self._headers(key, "application/json", url), body,
+        )
+        if not (200 <= status < 300):
+            s, code, detail = self._failure(status, ctype, text, key)
+            return False, s, code, detail
+        if "html" in ctype.lower() or text.lstrip().startswith("<"):
+            return False, status, "html_response", "200 HTML instead of image API"
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            return False, status, "invalid_image_response", self._clean_detail(text, key)
+        if not isinstance(payload, dict):
+            return False, status, "invalid_image_response", "JSON root is not an object"
+        if payload.get("error"):
+            err = payload.get("error")
+            if isinstance(err, dict):
+                err = err.get("message") or err.get("code") or err
+            return False, status, "api_error", self._clean_detail(str(err), key)
+        data = payload.get("data")
+        if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+            return False, status, "invalid_image_response", "JSON has no image data"
+        first = data[0]
+        b64_data = first.get("b64_json")
+        if isinstance(b64_data, str) and len(b64_data) >= 1000:
+            try:
+                raw = base64.b64decode(b64_data, validate=False)
+                if (raw.startswith(b"\x89PNG\r\n\x1a\n") or raw.startswith(b"\xff\xd8\xff")
+                        or raw.startswith(b"GIF8")
+                        or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")):
+                    return True, status, "", ""
+            except Exception:
+                pass
+        image_url = first.get("url")
+        if isinstance(image_url, str) and image_url.startswith(("http://", "https://")):
+            return True, status, "", ""
+        return False, status, "invalid_image_response", "image payload has no valid b64/url"
+
     # ------------------------------------------------------------------
     # Public entry point
     # ------------------------------------------------------------------
@@ -483,6 +569,7 @@ class RealRequestVerifier:
                 "html_response",
             }
             skip_responses = False
+            image_blocked = False
             for model in models:
                 ok, status, code, detail = self._try_chat(base, key, model)
                 attempts.append("chat %s [%s]: %s %s" % (base, model, status, code or "ok"))
@@ -500,13 +587,14 @@ class RealRequestVerifier:
                     break
                 if code in base_skip_reasons:
                     skip_responses = True
+                    image_blocked = True
                     break
                 if code == "endpoint_not_found":
                     # The relay may expose only the Responses API (openminds).
                     # Do not spend more chat models, but do try /responses.
                     break
                 # model_not_found / bad_request / invalid_response: try next model
-            if skip_responses:
+            if skip_responses and image_blocked:
                 # An auth/quota/HTML answer won't become a success for another
                 # model or for /responses on this same base.  Move on.
                 continue
@@ -514,15 +602,33 @@ class RealRequestVerifier:
             # Chat completions is the canonical check; only after it failed in a
             # way that could mean "this relay is Responses-only" do we pay for
             # one Responses attempt per model.
-            for model in models[:1]:
-                ok, status, code, detail = self._try_responses(base, key, model)
-                attempts.append("responses %s [%s]: %s %s" % (base, model, status, code or "ok"))
-                if ok:
-                    return VerifyResult(
-                        True, base_url=base, protocol="responses", model=model,
-                        http_status=status, models=tuple(all_ids), attempts=tuple(attempts),
-                    )
-                last_status, last_code, last_detail = status, code, detail
+            if not skip_responses:
+                for model in models[:1]:
+                    ok, status, code, detail = self._try_responses(base, key, model)
+                    attempts.append("responses %s [%s]: %s %s" % (base, model, status, code or "ok"))
+                    if ok:
+                        return VerifyResult(
+                            True, base_url=base, protocol="responses", model=model,
+                            http_status=status, models=tuple(all_ids), attempts=tuple(attempts),
+                        )
+                    last_status, last_code, last_detail = status, code, detail
+
+            # Image-only relays: verify with a real images/generations call.
+            # This runs after chat/responses failed for a non-auth reason, and
+            # only with an actual image model id returned by GET /models.
+            if not image_blocked:
+                for model in self._image_models_for(ids, pair):
+                    ok, status, code, detail = self._try_images(base, key, model)
+                    attempts.append("images %s [%s]: %s %s" % (base, model, status, code or "ok"))
+                    if ok:
+                        return VerifyResult(
+                            True, base_url=base, protocol="images_generations", model=model,
+                            http_status=status, models=tuple(all_ids), attempts=tuple(attempts),
+                        )
+                    last_status, last_code, last_detail = status, code, detail
+                    if code in ("invalid_key", "quota", "forbidden", "rate_limited",
+                                "network_error", "html_response", "endpoint_not_found"):
+                        break
 
         return VerifyResult(
             False, base_url=last_base, http_status=last_status, error_code=last_code or "not_verified",

@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import unittest
+import base64
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -205,6 +206,47 @@ class ChatVerificationTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual("quota", result.error_code)
         self.assertNotIn("/responses", " ".join(transport.urls()))
+
+    def test_image_only_relay_passes_with_real_image_payload(self):
+        png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 1600).decode()
+
+        def handler(method, url, _headers, _body):
+            if method == "GET" and url.endswith("/models"):
+                return 200, JSON, '{"data":[{"id":"gpt-image-2"}]}'
+            if url.endswith("/chat/completions"):
+                return 404, JSON, '{"error":{"message":"model_not_found"}}'
+            if url.endswith("/responses"):
+                return 404, JSON, "{}"
+            if url.endswith("/images/generations"):
+                return 200, JSON, json.dumps({
+                    "created": 1, "data": [{"b64_json": png_b64, "mime": "image/png"}],
+                })
+            return 404, JSON, "{}"
+
+        transport = FakeTransport(handler)
+        result = RealRequestVerifier(transport=transport).verify(
+            pair("https://image.example.test/v1", models=())
+        )
+        self.assertTrue(result.ok)
+        self.assertEqual("images_generations", result.protocol)
+        self.assertEqual("gpt-image-2", result.model)
+        self.assertIn("https://image.example.test/v1/images/generations", transport.urls())
+
+    def test_opencode_go_requests_carry_session_header(self):
+        seen_headers = []
+
+        def handler(method, _url, headers, _body):
+            seen_headers.append(dict(headers))
+            if method == "GET":
+                return 200, JSON, '{"data":[{"id":"deepseek-v4.1-flash"}]}'
+            return chat_pong(_body)
+
+        result = RealRequestVerifier(transport=FakeTransport(handler)).verify(
+            pair("https://opencode.ai/zen/go/v1", models=("deepseek-v4.1-flash",))
+        )
+        self.assertTrue(result.ok)
+        self.assertTrue(any(h.get("x-opencode-session", "").startswith("ses_")
+                            for h in seen_headers))
 
 
 class BaseCorrectionTests(unittest.TestCase):
