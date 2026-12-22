@@ -103,6 +103,9 @@ class CycleResult:
     probe_verdicts: Dict[str, int] = field(default_factory=dict)
     #: Probe attempts that raised (counted, never fatal for the cycle).
     probe_errors: int = 0
+    #: 2026-12-22 publish admission gate: real generation requests passed / failed.
+    real_verified: int = 0
+    real_verify_failed: int = 0
     #: Masked-level verdict transitions this cycle (report "状态变化"; 07 §8.3).
     verdict_changes: List[Dict[str, Any]] = field(default_factory=list)
     feed_entries: int = 0
@@ -152,6 +155,7 @@ def build_components(cfg: AppConfig, transport: Any = None) -> Dict[str, Any]:
     from classify.engine import RuleEngine
     from extract.credentials import LayeredExtractor
     from probe.prober import HttpProber
+    from probe.real_request import RealRequestVerifier
     from probe.verdict import StateMachine
     from publish.feed import RssFeed
     from publish.report import DailyReport
@@ -179,6 +183,9 @@ def build_components(cfg: AppConfig, transport: Any = None) -> Dict[str, Any]:
         # collapsed to its first candidate.
         "extractor": LayeredExtractor(cfg, prober=prober),
         "prober": prober,
+        # Real-request admission gate (2026-12-22): only keys whose minimal
+        # chat/responses call actually answered "pong" may be pushed.
+        "verifier": RealRequestVerifier(cfg),
         "machine": StateMachine(cfg),
         "feed": RssFeed(cfg),
         "reporter": DailyReport(cfg),
@@ -488,6 +495,17 @@ def run_cycle(cfg: AppConfig, conn: Any = None,
                     result.manual_added += 1
 
         # ------------------------------------------------------------------
+        # verify - real generation request gate (2026-12-22)
+        # The legacy probe ladder's 2xx -> valid rule is satisfied by a relay's
+        # SPA HTML or a canned JSON notice.  Only a minimal real chat/responses
+        # answer of "pong" admits a row to push; failures are revoked and kept
+        # in verify_error for interface diagnosis.
+        # ------------------------------------------------------------------
+        stage = "verify"
+        if not cfg.dry_run:
+            _verify_publishable(conn, cfg, parts, result)
+
+        # ------------------------------------------------------------------
         # cleanup - probe_log 90d + guide rows 24h + watermark advance
         # (07 §5.1 P0-7, 06 修订; guide TTL added 2026-10-08). The guide prune
         # DOES delete token_keys rows (reply_visible_guide only); dead B-class
@@ -674,6 +692,124 @@ def _reprobe_row(cfg: AppConfig, parts: Dict[str, Any],
     return outcome
 
 
+def _verify_publishable(conn: Any, cfg: AppConfig, parts: Dict[str, Any],
+                        result: "CycleResult") -> None:
+    """Real-request publish gate (2026-12-22).
+
+    The cheap ``GET /models`` ladder cannot tell an SPA's HTML 200 or a canned
+    JSON notice from a working relay.  Every non-dead B-class row is therefore
+    sent one minimal real generation request (``chat/completions`` or a
+    Responses stream); only a row where it passes keeps ``verified_at > 0`` and
+    ``verdict='valid'``.  A failed row has its verification revoked and is
+    demoted from valid/limited/quota to unknown, so push/prune removes it from
+    the public page.  ``verify_error`` keeps the diagnosis for the operator.
+
+    Tests that inject a hand-written ``components`` dict without a ``verifier``
+    keep their old behaviour; production ``build_components`` always supplies
+    the standard-library HTTP verifier.
+    """
+    verifier = parts.get("verifier")
+    if verifier is None:
+        return
+    if not cfg.fernet_key:
+        result.warnings.append("real request verification skipped: FERNET_KEY unset")
+        return
+    from extract.provider import provider_for_base_url
+
+    rows = conn.execute(
+        """
+        SELECT * FROM token_keys
+        WHERE key_encrypted IS NOT NULL
+          AND IFNULL(base_url, '') != ''
+          AND source != 'reply_visible_guide'
+          AND verdict != 'dead'
+        ORDER BY id
+        """
+    ).fetchall()
+    for row in rows:
+        cid = row["id"]
+        try:
+            key = crypto.decrypt_secret(row["key_encrypted"], cfg.fernet_key)
+        except Exception as exc:
+            result.warnings.append(
+                f"verify id={cid[:8]} decrypt failed: {type(exc).__name__}"
+            )
+            continue
+        try:
+            models = tuple(json.loads(row["models"] or "[]"))
+        except ValueError:
+            models = ()
+        pair = CredentialPair(
+            key=key,
+            base_url=row["base_url"] or "",
+            provider=row["provider"] or "",
+            models=models,
+            confidence=row["confidence"] or CONFIDENCE_LOW,
+            origin=row["source"] or KEY_SOURCE_POST,
+            source_id=row["source_id"] or "",
+            source_tid=int(row["source_tid"] or 0),
+        )
+        try:
+            outcome = verifier.verify(pair)
+        except NotImplementedError:
+            raise
+        except Exception as exc:
+            result.real_verify_failed += 1
+            result.warnings.append(
+                f"verify id={cid[:8]} failed: {type(exc).__name__}: {exc}"
+            )
+            db.set_verification(
+                conn, cid, False,
+                error=f"verify exception: {type(exc).__name__}", ts=db.now_ts(),
+            )
+            continue
+
+        now = db.now_ts()
+        if outcome.ok:
+            chosen = (outcome.base_url or row["base_url"] or "").rstrip("/")
+            if chosen != (row["base_url"] or "").rstrip("/"):
+                # The original base_url failed but another candidate passed.
+                # Adopt it only when the identity is free; otherwise we cannot
+                # publish this row under an ambiguous identity.
+                new_models = list(outcome.models[:20]) or list(models)
+                changed = db.update_verified_base(
+                    conn, cid, row["key_hash"], chosen,
+                    provider_for_base_url(chosen) or row["provider"],
+                    db.models_to_json(new_models), now,
+                )
+                if not changed:
+                    result.real_verify_failed += 1
+                    db.set_verification(
+                        conn, cid, False,
+                        error="verified base_url already belongs to another row: " + chosen[:120],
+                        ts=now,
+                    )
+                    if row["verdict"] in ("valid", "limited", "quota"):
+                        db.update_verdict(
+                            conn, cid, "unknown", row["consecutive_failures"] or 0,
+                            last_probe_at=row["last_probe_at"] or now,
+                        )
+                    continue
+            db.update_verdict(conn, cid, "valid", 0, last_probe_at=now)
+            db.set_verification(
+                conn, cid, True, protocol=outcome.protocol,
+                model=outcome.model, ts=now,
+            )
+            result.real_verified += 1
+        else:
+            error = (outcome.error_code + ": " + outcome.detail)[:380]
+            db.set_verification(conn, cid, False, error=error, ts=now)
+            if row["verdict"] in ("valid", "limited", "quota"):
+                # A models-only 2xx (HTML SPA / canned notice / quota 403) is
+                # not publishable.  Demote; the next cycle may promote it again
+                # only if a real request passes.
+                db.update_verdict(
+                    conn, cid, "unknown", row["consecutive_failures"] or 0,
+                    last_probe_at=row["last_probe_at"] or now,
+                )
+            result.real_verify_failed += 1
+
+
 def _gate_snapshot(conn: Any) -> Dict[str, Any]:
     """The 07 §5.5 gate numbers the daily report answers its three questions from."""
     try:
@@ -834,6 +970,7 @@ def _print_result(result: "CycleResult", as_json: bool) -> None:
         f"credentials={result.credentials} keys_stored={result.stored_keys} "
         f"guides_stored={result.stored_guides} probes={result.probe_outcomes} "
         f"probe_verdicts={dict(result.probe_verdicts)} "
+        f"real_verified={result.real_verified} real_failed={result.real_verify_failed} "
         f"transitions={result.verdict_changes} "
         f"feed_entries={result.feed_entries} manual+={result.manual_added} "
         f"manual_pending={result.manual_pending} "

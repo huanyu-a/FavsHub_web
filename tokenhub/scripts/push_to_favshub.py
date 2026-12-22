@@ -7,11 +7,13 @@
 ``published`` 但不在本轮快照里的行被删除 —— 爬虫判 dead、guide 超 24h 或下架的行
 在下一轮自动从站点消失（站点方 2026-10-08 需求：失效 key 及时清理）。
 
-上报范围（2026-10-08 起）：
-  * ``deal_status = 'published'`` 且 ``verdict != 'dead'``（dead 本地保留给状态机，
-    不再上站 —— 站点不展示失效 key）；
+上报范围（2026-12-22 起，实测准入）：
+  * B 类 Key 必须 ``deal_status = 'published'``、``verdict = 'valid'`` 且
+    ``verified_at > 0`` —— 即 crawler 的 RealRequestVerifier 最近一次真实
+    chat/completions 或 Responses 请求答出 ``pong``；models-only 的 2xx（SPA
+    HTML 或固定 notice JSON）、quota、limited、unknown 等一律不上站；
   * 回帖指引行（reply_visible_guide）只带上报时刻 24h 内收录的（与爬虫 cleanup
-    TTL 双保险）。
+    TTL 双保险）；它们不是 Key，不参与真实请求校验。
 
 红线（docs/07 §8.5 / docs/08 §1.3 #3，脚本实现同样遵守）：
   * stdout 只输出计数与路径类信息 —— 绝不打印 key_hash / key_masked / key_encrypted
@@ -103,10 +105,13 @@ def cfg(name: str, default: str = "", env: dict[str, str] = None) -> str:
 
 
 def fetch_rows(db_path: str, limit: Optional[int]) -> tuple[list[dict], list[str]]:
-    """只读打开爬虫库，取待上报行（published、非 dead、guide 限 24h）。
+    """只读打开爬虫库，取待上报行。
 
-    返回 (rows, errors)。过滤与爬虫 cleanup 阶段的 TTL 删除双保险：即便爬虫库
-    尚未跑过新 cleanup，本查询也不会把 dead / 过期 guide 行推上站点。
+    2026-12-22 起，**B 类 Key 只有实测生成请求通过后才可上站**：
+    ``verdict='valid'`` 且 ``verified_at > 0``（由 crawler 的 RealRequestVerifier
+    写入）。未通过、未验证、limited/quota 等全部不推；C 类回帖指引不是 Key，
+    仍按原来的 24h 窗口推送。过滤与爬虫 cleanup 的 TTL 双保险：过期 guide 仍
+    不会因筛选规则放松而上站。
     """
     errors: list[str] = []
     uri = f"file:{db_path}?mode=ro"
@@ -117,8 +122,8 @@ def fetch_rows(db_path: str, limit: Optional[int]) -> tuple[list[dict], list[str
         sql = (
             "SELECT " + ", ".join(FIELD_MAP + LOCAL_ONLY_COLUMNS) +
             " FROM token_keys WHERE deal_status = 'published'"
-            " AND verdict != 'dead'"
-            " AND (source != 'reply_visible_guide' OR first_seen_at >= ?)"
+            " AND ((source = 'reply_visible_guide' AND first_seen_at >= ?)"
+            "      OR (verdict = 'valid' AND IFNULL(verified_at, 0) > 0))"
             " ORDER BY last_probe_at DESC, first_seen_at DESC"
         )
         params: list[Any] = [guide_cutoff]

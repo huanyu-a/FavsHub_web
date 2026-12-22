@@ -68,6 +68,8 @@ __all__ = [
     "count_unknown_streak",
     "count_undecided_streak",
     "update_verdict",
+    "set_verification",
+    "update_verified_base",
     "select_publishable",
     "select_dead_for_reprobe",
     "select_reprobe_candidates",
@@ -110,6 +112,10 @@ SCHEMA_STATEMENTS: Sequence[str] = (
       first_seen_at INTEGER,
       post_time TEXT DEFAULT '',
       copy_count INTEGER NOT NULL DEFAULT 0,
+      verified_at INTEGER NOT NULL DEFAULT 0,
+      verify_protocol TEXT NOT NULL DEFAULT '',
+      verify_model TEXT NOT NULL DEFAULT '',
+      verify_error TEXT NOT NULL DEFAULT '',
       deal_status TEXT DEFAULT 'published',
       note TEXT DEFAULT '',
       created_at INTEGER, updated_at INTEGER,
@@ -254,6 +260,25 @@ MIGRATIONS: Sequence[Tuple[str, str]] = (
         # restored site snapshot does not lose the column.
         "SELECT copy_count FROM token_keys LIMIT 0",
         "ALTER TABLE token_keys ADD COLUMN copy_count INTEGER NOT NULL DEFAULT 0",
+    ),
+    (
+        # 2026-12-22 publish admission gate: only rows whose last real generation
+        # request passed may be pushed to the site. 0 means "never verified" or
+        # "verification revoked"; these columns are crawler-local and never sent.
+        "SELECT verified_at FROM token_keys LIMIT 0",
+        "ALTER TABLE token_keys ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0",
+    ),
+    (
+        "SELECT verify_protocol FROM token_keys LIMIT 0",
+        "ALTER TABLE token_keys ADD COLUMN verify_protocol TEXT NOT NULL DEFAULT ''",
+    ),
+    (
+        "SELECT verify_model FROM token_keys LIMIT 0",
+        "ALTER TABLE token_keys ADD COLUMN verify_model TEXT NOT NULL DEFAULT ''",
+    ),
+    (
+        "SELECT verify_error FROM token_keys LIMIT 0",
+        "ALTER TABLE token_keys ADD COLUMN verify_error TEXT NOT NULL DEFAULT ''",
     ),
 )
 
@@ -535,6 +560,75 @@ def update_verdict(
             """,
             (verdict, int(consecutive_failures), ts, ts, credential_id),
         )
+
+
+def set_verification(
+    conn: sqlite3.Connection,
+    credential_id: str,
+    ok: bool,
+    protocol: str = "",
+    model: str = "",
+    error: str = "",
+    ts: Optional[int] = None,
+) -> None:
+    """Record the last real-generation-request result for one credential.
+
+    2026-12-22 publish admission gate.  ``verified_at > 0`` means the latest
+    real request passed and the row may be pushed to the site; failure sets it
+    back to 0 so the next push prunes the row.  ``verify_error`` is diagnostic
+    (crawler-local; never sent to the site).
+    """
+    when = ts if ts is not None else now_ts()
+    with conn:
+        conn.execute(
+            """
+            UPDATE token_keys
+            SET verified_at = ?, verify_protocol = ?, verify_model = ?,
+                verify_error = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                int(when) if ok else 0,
+                str(protocol or "") if ok else "",
+                str(model or "") if ok else "",
+                "" if ok else str(error or "")[:400],
+                when,
+                credential_id,
+            ),
+        )
+
+
+def update_verified_base(
+    conn: sqlite3.Connection,
+    credential_id: str,
+    key_hash: str,
+    base_url: str,
+    provider: str,
+    models_json: str,
+    ts: Optional[int] = None,
+) -> bool:
+    """Adopt a candidate base URL that just passed the real request.
+
+    Returns False (and changes nothing) when ``(key_hash, base_url)`` already
+    belongs to another row; the caller then keeps the original verified base.
+    """
+    clash = conn.execute(
+        "SELECT id FROM token_keys WHERE key_hash = ? AND base_url = ? AND id != ?",
+        (key_hash, base_url, credential_id),
+    ).fetchone()
+    if clash:
+        return False
+    with conn:
+        conn.execute(
+            """
+            UPDATE token_keys
+            SET base_url = ?, provider = ?, models = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (base_url, provider, models_json, ts if ts is not None else now_ts(),
+             credential_id),
+        )
+    return True
 
 
 def select_publishable(conn: sqlite3.Connection) -> List[sqlite3.Row]:
