@@ -138,44 +138,47 @@
         <i class="ri-chat-3-line"></i>去论坛回复领取
       </a>
 
-      <!-- B 类：主按钮「复制完整 Key」（明文仅进剪贴板，不在页面渲染；失效行给红反馈） -->
-      <button
-        v-else-if="!isGuide && copyable"
-        type="button"
-        class="keys-copy-main"
-        :class="{ 'is-done': copied, 'is-failed': copyFailed }"
-        :aria-label="copyFailed ? 'Key 已失效' : '复制完整 Key'"
-        @click="copyKey"
-      >
-        <i :class="copied ? 'ri-check-line' : (copyFailed ? 'ri-close-line' : 'ri-file-copy-line')"></i>
-        {{ copied ? '已复制' : (copyFailed ? 'Key 已失效' : '复制 Key') }}
-      </button>
+      <!-- B 类底部操作组：复制 / 请求一次 /（管理员）删除，整体换行，避免按钮被拆散 -->
+      <div v-if="(!isGuide && copyable) || canManage" class="keys-actions">
+        <!-- B 类：主按钮「复制完整 Key」（明文仅进剪贴板，不在页面渲染；失效行给红反馈） -->
+        <button
+          v-if="!isGuide && copyable"
+          type="button"
+          class="keys-copy-main"
+          :class="{ 'is-done': copied, 'is-failed': copyFailed }"
+          :aria-label="copyFailed ? 'Key 已失效' : '复制完整 Key'"
+          @click="copyKey"
+        >
+          <i :class="copied ? 'ri-check-line' : (copyFailed ? 'ri-close-line' : 'ri-file-copy-line')"></i>
+          {{ copied ? '已复制' : (copyFailed ? 'Key 已失效' : '复制 Key') }}
+        </button>
 
-      <!-- B 类：请求一次（系统内置 prompt，真实生成请求；通过后标回有效） -->
-      <button
-        v-if="!isGuide && copyable"
-        type="button"
-        class="keys-test-btn"
-        :class="`is-${testState}`"
-        :disabled="testState === 'testing'"
-        :title="testState === 'ok' ? '最近一次真实请求通过' : (testState === 'fail' ? '最近一次真实请求未通过' : '发送一次系统内置的真实请求')"
-        @click="testKeyOnce"
-      >
-        <i :class="testState === 'testing' ? 'ri-loader-4-line' : (testState === 'ok' ? 'ri-checkbox-circle-line' : (testState === 'fail' ? 'ri-error-warning-line' : 'ri-send-plane-line'))"></i>
-        {{ testState === 'testing' ? '请求中…' : '请求一次' }}
-      </button>
+        <!-- B 类：请求一次（系统内置 prompt，真实生成请求；通过后标回有效） -->
+        <button
+          v-if="!isGuide && copyable"
+          type="button"
+          class="keys-test-btn"
+          :class="`is-${testState}`"
+          :disabled="testState === 'testing'"
+          :title="testState === 'ok' ? '最近一次真实请求通过' : (testState === 'fail' ? '最近一次真实请求未通过' : '发送一次系统内置的真实请求')"
+          @click="testKeyOnce"
+        >
+          <i :class="testState === 'testing' ? 'ri-loader-4-line' : (testState === 'ok' ? 'ri-checkbox-circle-line' : (testState === 'fail' ? 'ri-error-warning-line' : 'ri-send-plane-line'))"></i>
+          {{ testState === 'testing' ? '请求中…' : '请求一次' }}
+        </button>
 
-      <!-- 管理员：删除这条 Key（清理失效 / 录错的条目） -->
-      <button
-        v-if="canManage"
-        type="button"
-        class="keys-admin-del"
-        :disabled="deleting"
-        title="管理员：删除这条 Key"
-        @click="removeKey"
-      >
-        <i class="ri-delete-bin-line"></i>{{ deleting ? '删除中…' : '删除' }}
-      </button>
+        <!-- 管理员：删除这条 Key（清理失效 / 录错的条目） -->
+        <button
+          v-if="canManage"
+          type="button"
+          class="keys-admin-del"
+          :disabled="deleting"
+          title="管理员：删除这条 Key"
+          @click="removeKey"
+        >
+          <i class="ri-delete-bin-line"></i>{{ deleting ? '删除中…' : '删除' }}
+        </button>
+      </div>
     </footer>
 
     <p
@@ -837,9 +840,17 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 
+.keys-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
 /* B 类复制主按钮：主色实底 CTA（对齐 C 类 keys-cta 等位） */
 .keys-copy-main {
-  margin-left: auto;
+  margin-left: 0;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -993,12 +1004,20 @@ onUnmounted(() => {
 
 /* ── 移动端：主按钮整行、时间行可换行（768px 与 keys 页断点一致） ── */
 @media (max-width: 480px) {
-  .keys-copy-main,
-  .keys-cta,
-  .keys-test-btn {
+  .keys-cta {
     width: 100%;
     justify-content: center;
     margin-left: 0;
+    margin-top: 2px;
+  }
+  .keys-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .keys-actions .keys-copy-main,
+  .keys-actions .keys-test-btn {
+    flex: 1 1 0;
+    justify-content: center;
     margin-top: 2px;
   }
   .keys-foot {

@@ -169,7 +169,7 @@ async function safeRequest(
     }
   }
   if (lastErr instanceof OutboundError) throw lastErr
-  throw new OutboundError('无法连接到该地址，请确认 API 地址可访问')
+  throw new OutboundError('站点服务器无法连接该 API 地址（可能超时或被网络屏蔽，不代表 Key 一定失效）')
 }
 
 function candidateBases(input: string): string[] {
