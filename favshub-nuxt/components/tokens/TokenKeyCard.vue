@@ -1021,6 +1021,15 @@ onUnmounted(() => {
 .keys-admin-del:disabled { opacity: 0.6; cursor: not-allowed; }
 .keys-admin-del i { font-size: 13px; }
 
+/* 三个底部操作按钮统一高度（原删除按钮 padding 更小，视觉上矮一截） */
+.keys-actions > button {
+  height: 36px;
+  padding-top: 0;
+  padding-bottom: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+}
+
 /* ── 移动端：主按钮整行、时间行可换行（768px 与 keys 页断点一致） ── */
 @media (max-width: 480px) {
   .keys-cta {
