@@ -151,6 +151,20 @@
         {{ copied ? '已复制' : (copyFailed ? 'Key 已失效' : '复制 Key') }}
       </button>
 
+      <!-- B 类：请求一次（系统内置 prompt，真实生成请求；通过后标回有效） -->
+      <button
+        v-if="!isGuide && copyable"
+        type="button"
+        class="keys-test-btn"
+        :class="`is-${testState}`"
+        :disabled="testState === 'testing'"
+        :title="testState === 'ok' ? '最近一次真实请求通过' : (testState === 'fail' ? '最近一次真实请求未通过' : '发送一次系统内置的真实请求')"
+        @click="testKeyOnce"
+      >
+        <i :class="testState === 'testing' ? 'ri-loader-4-line' : (testState === 'ok' ? 'ri-checkbox-circle-line' : (testState === 'fail' ? 'ri-error-warning-line' : 'ri-send-plane-line'))"></i>
+        {{ testState === 'testing' ? '请求中…' : '请求一次' }}
+      </button>
+
       <!-- 管理员：删除这条 Key（清理失效 / 录错的条目） -->
       <button
         v-if="canManage"
@@ -163,6 +177,16 @@
         <i class="ri-delete-bin-line"></i>{{ deleting ? '删除中…' : '删除' }}
       </button>
     </footer>
+
+    <p
+      v-if="testMessage"
+      class="keys-test-msg"
+      :class="testState === 'ok' ? 'is-ok' : 'is-fail'"
+      role="status"
+      aria-live="polite"
+    >
+      {{ testMessage }}
+    </p>
   </article>
 </template>
 
@@ -229,8 +253,11 @@ async function removeKey() {
 
 /** C 类（回帖指引）行没有 key，主体与脚部整体换形 */
 const isGuide = computed(() => props.keyRow.source === 'reply_visible_guide')
+/** 请求一次通过后，卡片内立即把状态改成「有效」（DB 同写，刷新页面一致） */
+const verdictOverride = ref<string | null>(null)
+const effectiveVerdict = computed(() => verdictOverride.value || props.keyRow.verdict)
 /** dead 整卡置灰（07 F6；先例 TokenDealCard.vue is-expired / local_server.py is-dead） */
-const isDead = computed(() => props.keyRow.verdict === 'dead')
+const isDead = computed(() => effectiveVerdict.value === 'dead')
 
 /** 卡面展示：压缩脱敏形态（前 6 + … + 后 4）—— 完整 masked 串过长会撑破
     移动端卡片；title 里保留完整形态。明文绝不渲染进 DOM / SSR payload。 */
@@ -343,6 +370,41 @@ async function copyBaseUrl() {
   }
 }
 
+/** 请求一次：固定 prompt 的真实生成请求，内容全部由服务端内置 */
+const testState = ref<'idle' | 'testing' | 'ok' | 'fail'>('idle')
+const testMessage = ref('')
+async function testKeyOnce() {
+  if (testState.value === 'testing') return
+  testState.value = 'testing'
+  testMessage.value = ''
+  try {
+    const res = await $fetch<{
+      success?: boolean
+      ok?: boolean
+      message?: string
+      model?: string
+      protocol?: string
+      duration_ms?: number
+    }>(`/api/token-keys/${encodeURIComponent(props.keyRow.id)}/test`, {
+      method: 'POST',
+      credentials: 'include',
+    })
+    if (res?.ok) {
+      testState.value = 'ok'
+      verdictOverride.value = 'valid'
+      testMessage.value = res.message || '请求成功'
+    } else {
+      testState.value = 'fail'
+      testMessage.value = res?.message || '请求失败'
+    }
+  } catch (err: any) {
+    testState.value = 'fail'
+    testMessage.value = String(
+      err?.data?.data?.error || err?.data?.error || err?.data?.message || err?.message || '请求失败，请稍后再试',
+    )
+  }
+}
+
 /** 名称兜底链：provider → 帖标题 → 未知来源（local_server.py:91-94 无 provider 时兜底命名的先例） */
 const providerName = computed(() => {
   return props.keyRow.provider?.trim() || props.keyRow.source_title?.trim() || '未知来源'
@@ -381,7 +443,7 @@ const VERDICT_META: Record<string, { label: string; cls: string }> = {
   unknown: { label: '未知', cls: 'is-muted' },
 }
 const verdictMeta = computed(() => {
-  return VERDICT_META[props.keyRow.verdict] || { label: props.keyRow.verdict || '未知', cls: 'is-muted' }
+  return VERDICT_META[effectiveVerdict.value] || { label: effectiveVerdict.value || '未知', cls: 'is-muted' }
 })
 
 // confidence 徽标（(key, base_url) 配对置信度，仅 B 类）：high 绿 / medium 黄 / low 灰
@@ -811,6 +873,55 @@ onUnmounted(() => {
 }
 .keys-copy-main i { font-size: 13px; }
 
+/* B 类请求一次按钮：描边，与复制主按钮并排；请求中禁用，结果常驻卡片底部 */
+.keys-test-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 0.5px solid color-mix(in srgb, var(--primary) 60%, var(--border));
+  background: var(--surface-raised);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.keys-test-btn:hover:not(:disabled) {
+  background: var(--primary-light);
+  border-color: var(--primary);
+}
+.keys-test-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.keys-test-btn:disabled { opacity: 0.65; cursor: not-allowed; }
+.keys-test-btn i { font-size: 13px; }
+.keys-test-btn.is-testing i { animation: keys-test-spin 0.9s linear infinite; }
+.keys-test-btn.is-ok {
+  color: var(--success);
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 8%, transparent);
+}
+.keys-test-btn.is-fail {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+@keyframes keys-test-spin { to { transform: rotate(360deg); } }
+.keys-test-msg {
+  display: flex;
+  align-items: flex-start;
+  margin: -2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+  color: var(--text-secondary);
+}
+.keys-test-msg.is-ok { color: var(--success); }
+.keys-test-msg.is-fail { color: var(--danger); }
+
 /* ── 可用性投票按钮：👍 可用 / 👎 不可用（对照白嫖通告投票按钮的 up/down 色语义） ── */
 .keys-votes {
   display: inline-flex;
@@ -883,7 +994,8 @@ onUnmounted(() => {
 /* ── 移动端：主按钮整行、时间行可换行（768px 与 keys 页断点一致） ── */
 @media (max-width: 480px) {
   .keys-copy-main,
-  .keys-cta {
+  .keys-cta,
+  .keys-test-btn {
     width: 100%;
     justify-content: center;
     margin-left: 0;
