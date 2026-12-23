@@ -11,6 +11,7 @@
 import crypto from 'node:crypto'
 import type Database from 'better-sqlite3'
 import { getRawDb } from '../database'
+import { getConfig, getConfigInt } from './config'
 import { redactKeyLike } from './key-redact'
 
 export type AssistantDocKind = 'bookmark' | 'prompt' | 'deal' | 'key'
@@ -50,32 +51,62 @@ const EMBED_TEXT_MAX = 480
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000
 const VECTOR_HIT_SCORE_MIN = 0.2
 
-/** 读取助手配置：API Key 只从服务端环境变量读取，绝不进 runtimeConfig.public */
-export function getAssistantConfig(): AssistantConfig {
-  const apiKey = (process.env.NUXT_SILICONFLOW_API_KEY || '').trim()
-  const rawBase = (process.env.NUXT_SILICONFLOW_BASE_URL || 'https://api.siliconflow.cn/v1').trim().replace(/\/+$/, '')
-  // 固定只允许硅基流动官方域名，防止环境变量被误改后把 Key 发到第三方（SSRF / 凭据外泄护栏）
-  let baseUrl = 'https://api.siliconflow.cn/v1'
+/** 允许的模型接口域名白名单（防后台误填内网地址造成 SSRF、防 Key 外泄到第三方） */
+export const ALLOWED_ASSISTANT_HOSTS = ['api.siliconflow.cn', 'aiping.cn'] as const
+
+export function normalizeAssistantBaseUrl(raw: unknown): string | null {
+  const s = String(raw || '').trim().replace(/\/+$/, '')
+  if (!s) return 'https://api.siliconflow.cn/v1'
   try {
-    const u = new URL(rawBase)
-    if (u.protocol === 'https:' && u.hostname === 'api.siliconflow.cn') {
-      baseUrl = u.pathname.replace(/\/+$/, '') || '/v1'
-      baseUrl = `${u.origin}${baseUrl}`
-    }
+    const u = new URL(s)
+    if (u.protocol !== 'https:') return null
+    const hostOk = (ALLOWED_ASSISTANT_HOSTS as readonly string[]).some(
+      (h) => u.hostname === h || u.hostname.endsWith('.' + h),
+    )
+    if (!hostOk) return null
+    return `${u.origin}${u.pathname}`.replace(/\/+$/, '')
   } catch {
-    // 回退默认官方地址
+    return null
   }
+}
+
+function readHotConfig(key: string): string {
+  // getConfig 自带 try/catch（表未就绪/单测环境返回默认值），无内存缓存、写库即生效
+  try {
+    return (getConfig(key) || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+/** 读取助手配置：优先读后台 system_config 热配置，留空时回退环境变量（部署默认值） */
+export function getAssistantConfig(): AssistantConfig {
+  const apiKey = readHotConfig('assistant_api_key') || (process.env.NUXT_SILICONFLOW_API_KEY || '').trim()
+  const rawBase = readHotConfig('assistant_base_url')
+    || (process.env.NUXT_SILICONFLOW_BASE_URL || '').trim()
+    || 'https://api.siliconflow.cn/v1'
+  const baseUrl = normalizeAssistantBaseUrl(rawBase) || 'https://api.siliconflow.cn/v1'
   return {
     apiKey,
     baseUrl,
-    embedModel: (process.env.NUXT_ASSISTANT_EMBED_MODEL || 'BAAI/bge-m3').trim(),
-    chatModel: (process.env.NUXT_ASSISTANT_CHAT_MODEL || 'Qwen/Qwen2.5-7B-Instruct').trim(),
+    embedModel: readHotConfig('assistant_embed_model')
+      || (process.env.NUXT_ASSISTANT_EMBED_MODEL || '').trim()
+      || 'BAAI/bge-m3',
+    chatModel: readHotConfig('assistant_chat_model')
+      || (process.env.NUXT_ASSISTANT_CHAT_MODEL || '').trim()
+      || 'Qwen/Qwen2.5-7B-Instruct',
   }
 }
 
 export function isAssistantEnabled(): boolean {
-  if ((process.env.NUXT_ASSISTANT_ENABLED || 'true').toLowerCase() === 'false') return false
+  const flag = readHotConfig('assistant_enabled').toLowerCase()
+  if (flag === 'false' || flag === '0') return false
+  if ((process.env.NUXT_ASSISTANT_ENABLED || 'true').toLowerCase() === 'false' && !flag) return false
   return getAssistantConfig().apiKey.length > 10
+}
+
+export function isKeyAllowedInCorpus(): boolean {
+  return readHotConfig('assistant_allow_keys').toLowerCase() !== 'false'
 }
 
 function hashText(text: string): string {
@@ -207,32 +238,34 @@ export function loadPublicDocs(db: Database.Database = getRawDb()): AssistantDoc
     })
   }
 
-  // 4) 福利 Key（只索引白名单元数据，绝不索引任何 key 字段）
-  const guideCutoff = Math.floor(Date.now() / 1000) - 24 * 3600
-  const keyRows = db.prepare(`
-    SELECT id, provider, models, verdict, vote_up, vote_down
-    FROM token_keys
-    WHERE deal_status = 'published' AND verdict != 'dead'
-      AND (source != 'reply_visible_guide' OR first_seen_at > ?)
-    LIMIT 300
-  `).all(guideCutoff) as {
-    id: string | number; provider: string; models: string; verdict: string
-    vote_up: number; vote_down: number
-  }[]
+  // 4) 福利 Key（只索引白名单元数据，绝不索引任何 key 字段；可在后台关闭）
+  if (isKeyAllowedInCorpus()) {
+    const guideCutoff = Math.floor(Date.now() / 1000) - 24 * 3600
+    const keyRows = db.prepare(`
+      SELECT id, provider, models, verdict, vote_up, vote_down
+      FROM token_keys
+      WHERE deal_status = 'published' AND verdict != 'dead'
+        AND (source != 'reply_visible_guide' OR first_seen_at > ?)
+      LIMIT 300
+    `).all(guideCutoff) as {
+      id: string | number; provider: string; models: string; verdict: string
+      vote_up: number; vote_down: number
+    }[]
 
-  const verdictLabel: Record<string, string> = {
-    valid: '有效', quota: '额度耗尽', limited: '限次', unknown: '未知',
-    restricted: '受限', blocked_by_waf: '被 WAF 拦截', endpoint_unsupported: '端点不支持', tls_invalid: 'TLS 异常',
-  }
-  for (const r of keyRows) {
-    const models = safeParseModels(r.models).join('、') || '见页面'
-    push({
-      id: `key:${r.id}`,
-      kind: 'key',
-      title: `${r.provider || '共享'} 福利 Key`,
-      url: '/tokens/keys',
-      text: `共享福利 Key：服务商 ${r.provider || '未注明'}，可用模型 ${models}，探测状态 ${verdictLabel[r.verdict] || r.verdict}，社区投票 ${r.vote_up || 0} 可用 / ${r.vote_down || 0} 不可用。查看与复制请打开福利 Key 页面。`,
-    })
+    const verdictLabel: Record<string, string> = {
+      valid: '有效', quota: '额度耗尽', limited: '限次', unknown: '未知',
+      restricted: '受限', blocked_by_waf: '被 WAF 拦截', endpoint_unsupported: '端点不支持', tls_invalid: 'TLS 异常',
+    }
+    for (const r of keyRows) {
+      const models = safeParseModels(r.models).join('、') || '见页面'
+      push({
+        id: `key:${r.id}`,
+        kind: 'key',
+        title: `${r.provider || '共享'} 福利 Key`,
+        url: '/tokens/keys',
+        text: `共享福利 Key：服务商 ${r.provider || '未注明'}，可用模型 ${models}，探测状态 ${verdictLabel[r.verdict] || r.verdict}，社区投票 ${r.vote_up || 0} 可用 / ${r.vote_down || 0} 不可用。查看与复制请打开福利 Key 页面。`,
+      })
+    }
   }
 
   return docs
@@ -540,7 +573,7 @@ function buildSystemPrompt(docs: AssistantDoc[]): string {
     : '（本次未检索到相关资料）'
 
   return [
-    '你是 FavsHub 网站的「AI 智能客服」，负责站内导览和咨询。',
+    '你是 FavsHub 网站的「AI 智能助手」，负责站内导览和咨询。',
     '你的职责：根据下面检索到的本站公开资料，帮助访客找到合适的书签网站、AI 提示词、免费 Token 额度/云服务器渠道或共享福利 Key。',
     '要求：',
     '1. 只依据给定资料回答，不要编造额度数字、有效期或链接；资料不足时坦承说明，并推荐相近的资料或相关栏目。',
@@ -606,7 +639,8 @@ export async function askAssistant(history: ChatMessage[]): Promise<{
     return localOnlyAssistant(query)
   }
 
-  const results = await hybridSearch(query, 10)
+  const topK = Math.min(20, Math.max(5, getConfigInt('assistant_top_k', 10) || 10))
+  const results = await hybridSearch(query, topK)
   const docs = results.map((r) => r.doc)
   const sources = toSources(docs, 8)
 
@@ -651,6 +685,42 @@ export async function askAssistant(history: ChatMessage[]): Promise<{
   }
 }
 
+/** 配置变更后重置内存签名并后台重建向量索引（不清 SQLite 缓存，仅重算变化部分） */
+export function resetIndexAndRebuild(): void {
+  lastSignature = ''
+  if (isAssistantEnabled()) {
+    void refreshVectorIndex(true).catch(() => {})
+  }
+}
+
+function maskKey(key: string): string {
+  if (!key) return ''
+  return key.length > 8 ? `${key.slice(0, 3)}****${key.slice(-4)}` : '****'
+}
+
+export function buildAssistantConfigPayload() {
+  const dbKey = readHotConfig('assistant_api_key')
+  const envKey = (process.env.NUXT_SILICONFLOW_API_KEY || '').trim()
+  const effective = getAssistantConfig()
+  const enabledFlag = readHotConfig('assistant_enabled').toLowerCase()
+  const allowKeysFlag = readHotConfig('assistant_allow_keys').toLowerCase()
+  const topKNum = Number(readHotConfig('assistant_top_k') || 10)
+
+  return {
+    enabled: enabledFlag !== 'false' && enabledFlag !== '0',
+    effectiveEnabled: isAssistantEnabled(),
+    hasApiKey: !!effective.apiKey,
+    apiKeySource: dbKey ? 'database' : envKey ? 'env' : 'none',
+    apiKeyMasked: maskKey(dbKey || envKey),
+    baseUrl: effective.baseUrl,
+    embedModel: effective.embedModel,
+    chatModel: effective.chatModel,
+    allowKeys: allowKeysFlag !== 'false' && allowKeysFlag !== '0',
+    topK: Number.isInteger(topKNum) ? Math.min(20, Math.max(5, topKNum)) : 10,
+    status: getAssistantStatus(),
+  }
+}
+
 export function getAssistantStatus() {
   const cfg = getAssistantConfig()
   return {
@@ -658,7 +728,9 @@ export function getAssistantStatus() {
     ready: state.ready,
     indexedDocs: state.docs.length,
     vectorizedDocs: state.vectors.size,
+    building: !!state.building,
     embedModel: cfg.embedModel,
     chatModel: cfg.chatModel,
+    baseUrl: cfg.baseUrl,
   }
 }

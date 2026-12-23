@@ -3,6 +3,7 @@ import Database from 'better-sqlite3'
 import {
   buildFallbackReply,
   loadPublicDocs,
+  normalizeAssistantBaseUrl,
   type AssistantDoc,
 } from '../server/utils/assistant-rag'
 
@@ -118,5 +119,15 @@ describe('AI 助手公开语料隔离（防隐私泄露）', () => {
     const fallback = buildFallbackReply('免费额度', docs.slice(0, 3) as AssistantDoc[])
     expect(fallback).toContain('http')
     expect(fallback.length).toBeGreaterThan(20)
+  })
+
+  it('后台模型接口地址白名单：只允许硅基流动与 AI Ping 官方 https，拒绝内网与第三方', () => {
+    expect(normalizeAssistantBaseUrl('')).toBe('https://api.siliconflow.cn/v1')
+    expect(normalizeAssistantBaseUrl('https://api.siliconflow.cn/v1/')).toBe('https://api.siliconflow.cn/v1')
+    expect(normalizeAssistantBaseUrl('https://aiping.cn/api/v1')).toBe('https://aiping.cn/api/v1')
+    expect(normalizeAssistantBaseUrl('http://api.siliconflow.cn/v1')).toBeNull()
+    expect(normalizeAssistantBaseUrl('http://127.0.0.1:13000/v1')).toBeNull()
+    expect(normalizeAssistantBaseUrl('https://evil.example.com/v1')).toBeNull()
+    expect(normalizeAssistantBaseUrl('https://api.siliconflow.cn.evil.com/v1')).toBeNull()
   })
 })

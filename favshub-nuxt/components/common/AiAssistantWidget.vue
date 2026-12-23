@@ -5,7 +5,7 @@
       v-if="!open"
       type="button"
       class="ai-fab"
-      aria-label="打开 AI 智能客服"
+      aria-label="打开 AI 智能助手"
       @click="openPanel()"
     >
       <span class="ai-fab-dot" aria-hidden="true">
@@ -15,13 +15,13 @@
     </button>
 
     <!-- 展开态：对话面板 -->
-    <section v-else class="ai-panel" role="dialog" aria-label="AI 智能客服" @keydown.esc.stop="open = false">
+    <section v-else class="ai-panel" role="dialog" aria-label="AI 智能助手" @keydown.esc.stop="open = false">
       <header class="ai-panel-header">
         <div class="ai-avatar" aria-hidden="true">
           <i class="ri-robot-2-fill"></i>
         </div>
         <div class="ai-header-info">
-          <div class="ai-title">AI 智能客服</div>
+          <div class="ai-title">AI 智能助手</div>
           <div class="ai-subtitle">书签 · 提示词 · Token 渠道</div>
         </div>
         <button type="button" class="ai-close" aria-label="收起" @click="open = false">
@@ -572,25 +572,31 @@ onMounted(async () => {
   background: #fff;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
+  /* 移动端：右侧底部已被 BackToTop(distBottom 80~162)、公告 FAB(176~224) 与底栏(0~58) 占满，
+     故悬浮球放左下角底栏上方空白区（实测左侧 x<200 无其它 fixed 悬浮件） */
   .ai-fab {
-    right: 14px;
-    bottom: 14px;
-    height: 44px;
-    padding: 0 14px 0 6px;
-    font-size: 14px;
+    right: auto;
+    left: 16px;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    height: 42px;
+    padding: 0 14px 0 7px;
+    font-size: 13px;
   }
   .ai-fab-dot {
-    width: 30px;
-    height: 30px;
-    font-size: 16px;
+    width: 28px;
+    height: 28px;
+    font-size: 15px;
   }
+  /* 面板同样抬到底栏上方，避免输入框与发送按钮被底部菜单遮住 */
   .ai-panel {
     right: 12px;
-    bottom: 12px;
-    width: calc(100vw - 24px);
-    height: min(74vh, 580px);
-    max-height: calc(100vh - 24px);
+    left: 12px;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: none;
+    height: min(68vh, 560px);
+    max-height: calc(100vh - 140px);
   }
 }
 </style>

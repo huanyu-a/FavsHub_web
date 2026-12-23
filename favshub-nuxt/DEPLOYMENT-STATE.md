@@ -1530,7 +1530,7 @@ GHCR latest : sha256:7264b8f9b383f24131644489d5aa7f9157c0f61d5b5bfae3552a54d5c38
 `admin-filter-wiring` / `lib/free-port.test`；
 17 个跑产物，含
 `second-batch-e2e` / `third-batch-detail` / `admin-invalid-filters` / `state-machine` /
-`high-cost-endpoint-ratelimit` / `favicon-fallback-check` 等，共 **2378 项断言**），另加 `ts:check`、
+`high-cost-endpoint-ratelimit` / `favicon-fallback-check` 等，共 **2387 项断言**），另加 `ts:check`、
 完整 `pnpm typecheck` 与文档数字一致性检查，通过才构建镜像。
 
 | 套件 | 断言数 | 需要 Node 22 |
@@ -1561,7 +1561,7 @@ GHCR latest : sha256:7264b8f9b383f24131644489d5aa7f9157c0f61d5b5bfae3552a54d5c38
 | `free-port` | 19 | 空闲端口工具单测：4 条**反例**（ABI 不匹配 / 未就绪 / `ECONNREFUSED` / `EACCES` 必须**不**判为端口冲突）+ 换端口重试行为 + 真子进程竞态 |
 | `high-cost-endpoint-ratelimit` | 28 | 真实 Nitro + 临时 SQLite：search 30/min、upload-preview 20/min，认证/参数顺序、分桶隔离、L3 `Retry-After` 与清理 |
 | `favicon-fallback-check` | 8 | 公共域名取图失败 302 到站内通用 SVG；非法/私有域名仍 400；缓存、回环靶标与进程清理 |
-| **合计（断言）** | **2378** | |
+| **合计（断言）** | **2387** | |
 
 > 2026-11-09：上表的 `ts:check` 之前写 954，实测 963（早已过时，无人发现 ——
 > 因为它那一列**不参与** `assertion-count` 的总数校验，脚本明确不计入）。

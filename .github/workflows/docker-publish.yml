@@ -161,7 +161,7 @@ jobs:
       # `favshub-nuxt/scripts/assertion-count.mjs` 的套件清单，或跑一次
       # `node scripts/assertion-count.mjs` 生成的 `assertion-count.json`。
       #
-      # CI 断言总计 2378（共 25 个套件）（= 本文件 `--check` 那一步实测并校验的值；
+      # CI 断言总计 2387（共 25 个套件）（= 本文件 `--check` 那一步实测并校验的值；
       # 改了套件就靠它报红 —— 总数与「共 N 个套件」两个数字都有守卫）。
       - name: Test — 第二批次 e2e（权限/可见性/SSRF）
         working-directory: favshub-nuxt
@@ -206,7 +206,7 @@ jobs:
       # 最后以**登录的普通用户**身份再扫一遍，要求放行的端点**恰好**是一张
       # 逐个读过源码的白名单（8 个），且响应里不得出现他人数据 ——
       # 这样「某端点日后被放宽到登录即可」会立刻报红，而不是靠人去读源码发现。
-      - name: Test — 管理后台 API 鉴权面（未登录/越权/提权/普通用户白名单，221 项）
+      - name: Test — 管理后台 API 鉴权面（未登录/越权/提权/普通用户白名单，231 项）
         working-directory: favshub-nuxt
         run: node scripts/admin-auth-guard.mjs
 
@@ -214,7 +214,7 @@ jobs:
       # 记录 —— 而这是最容易悄悄出错的地方（把 requireAuth 写成 optionalAuth、新端点
       # 忘了加鉴权、某个端点从「返回点公开数据」变成「返回全部数据」）。
       # 本步骤把公开面变成一张逐个读过源码的白名单，逐条比对。
-      - name: Test — 全站 API 公开面契约（未登录可达端点，272 项）
+      - name: Test — 全站 API 公开面契约（未登录可达端点，275 项）
         working-directory: favshub-nuxt
         run: node scripts/api-public-surface.mjs
 

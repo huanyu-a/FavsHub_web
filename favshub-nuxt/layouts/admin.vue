@@ -77,6 +77,9 @@
           <NuxtLink to="/admin/bot" class="nav-item" :class="{ active: route.path === '/admin/bot' || route.path === '/admin/api-tokens' }" @click="closeSidebar">
             <i class="ri-robot-2-line"></i><span>机器人与 API</span>
           </NuxtLink>
+          <NuxtLink to="/admin/assistant" class="nav-item" :class="{ active: route.path === '/admin/assistant' }" @click="closeSidebar">
+            <i class="ri-magic-line"></i><span>AI 助手</span>
+          </NuxtLink>
 
           <!-- 系统运维：系统配置、用户管理、备份管理合并收纳 -->
           <div class="nav-item" :class="{ active: isSysRoute }" @click="toggleSys">
