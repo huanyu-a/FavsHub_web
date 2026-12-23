@@ -1,15 +1,16 @@
 <template>
   <div v-if="available" class="ai-assistant-root">
-    <!-- 收起态：右下角悬浮胶囊按钮 -->
+    <!-- 收起态：桌面端为带文字胶囊；移动端（≤1024px）融入右侧悬浮按钮列（搜索上方），用同款 44px 圆钮 -->
     <button
       v-if="!open"
       type="button"
       class="ai-fab"
+      title="AI 智能助手"
       aria-label="打开 AI 智能助手"
       @click="openPanel()"
     >
       <span class="ai-fab-dot" aria-hidden="true">
-        <i class="ri-sparkling-2-fill"></i>
+        <i class="ri-robot-2-fill"></i>
       </span>
       <span class="ai-fab-text">AI 智能助手</span>
     </button>
@@ -573,26 +574,34 @@ onMounted(async () => {
 }
 
 @media (max-width: 1024px) {
-  /* 移动端：右侧底部已被 BackToTop(distBottom 80~162)、公告 FAB(176~224) 与底栏(0~58) 占满，
-     故悬浮球放左下角底栏上方空白区（实测左侧 x<200 无其它 fixed 悬浮件） */
+  /* 移动端融入右侧悬浮按钮列（中心线 centerX=333，right:35px）：
+     实测该列占位：底栏胶囊 12~62、↑ 97~137、铃铛 176~220、搜索 230~274（单位均为距屏幕底 px）。
+     搜索上方 286px 处是唯一完整空档 → 圆钮放这里，与搜索间距 12px，整列依次为 AI → 搜索 → 铃铛 → ↑ */
   .ai-fab {
-    right: auto;
-    left: 16px;
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-    height: 42px;
-    padding: 0 14px 0 7px;
-    font-size: 13px;
+    left: auto;
+    right: 35px;
+    bottom: calc(286px + env(safe-area-inset-bottom, 0px));
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+    justify-content: center;
+    box-shadow: 0 4px 14px rgba(13, 110, 86, 0.28), 0 1px 4px rgba(0, 0, 0, 0.12);
   }
   .ai-fab-dot {
-    width: 28px;
-    height: 28px;
-    font-size: 15px;
+    width: 44px;
+    height: 44px;
+    background: transparent;
+    font-size: 21px;
   }
-  /* 面板同样抬到底栏上方，避免输入框与发送按钮被底部菜单遮住 */
+  .ai-fab-text {
+    display: none;
+  }
+  /* 面板从底部弹出且停在底栏上方（底栏顶在 distBottom≈62），输入框不被遮挡 */
   .ai-panel {
     right: 12px;
     left: 12px;
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px));
     width: auto;
     max-width: none;
     height: min(68vh, 560px);
