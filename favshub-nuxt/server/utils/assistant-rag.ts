@@ -559,6 +559,40 @@ export interface ChatMessage {
   content: string
 }
 
+function toSources(docs: AssistantDoc[], limit = 8): AssistantSource[] {
+  const sources: AssistantSource[] = []
+  const seenUrl = new Set<string>()
+  for (const d of docs) {
+    if (seenUrl.has(d.url)) continue
+    seenUrl.add(d.url)
+    sources.push({ kind: d.kind, kindLabel: KIND_LABELS[d.kind], title: d.title, url: d.url })
+    if (sources.length >= limit) break
+  }
+  return sources
+}
+
+/** 纯本地检索兜底（不依赖任何外部 API，永不抛错、永不 5xx） */
+export function localOnlyAssistant(query: string): {
+  reply: string
+  sources: AssistantSource[]
+  degraded: boolean
+  model: string
+} {
+  const docs = loadPublicDocs()
+    .map((doc) => ({ doc, s: keywordScore(query, doc) }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, 10)
+    .map((x) => x.doc)
+  const cfg = getAssistantConfig()
+  return {
+    reply: buildFallbackReply(query, docs),
+    sources: toSources(docs, 6),
+    degraded: true,
+    model: cfg.chatModel,
+  }
+}
+
 export async function askAssistant(history: ChatMessage[]): Promise<{
   reply: string
   sources: AssistantSource[]
@@ -566,21 +600,15 @@ export async function askAssistant(history: ChatMessage[]): Promise<{
   model: string
 }> {
   const cfg = getAssistantConfig()
-  if (!cfg.apiKey) {
-    throw new Error('ASSISTANT_DISABLED')
-  }
-
   const lastUser = [...history].reverse().find((m) => m.role === 'user')
   const query = lastUser ? lastUser.content.trim() : ''
+  if (!cfg.apiKey) {
+    return localOnlyAssistant(query)
+  }
+
   const results = await hybridSearch(query, 10)
   const docs = results.map((r) => r.doc)
-  const sources: AssistantSource[] = []
-  const seenUrl = new Set<string>()
-  for (const d of docs.slice(0, 8)) {
-    if (seenUrl.has(d.url)) continue
-    seenUrl.add(d.url)
-    sources.push({ kind: d.kind, kindLabel: KIND_LABELS[d.kind], title: d.title, url: d.url })
-  }
+  const sources = toSources(docs, 8)
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 55_000)

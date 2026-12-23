@@ -109,6 +109,9 @@ const PUBLIC_ALLOWED = new Map([
 
   // ── 游客可用的写入口（受各自的人机校验/限流保护）──
   ['POST /api/deal-subscriptions', '订阅通告变更 —— 游客可用，返回 sub_token 作为能力凭证，受限流保护'],
+
+  // ── 站内 AI 助手状态（只读开关与模型名，不含密钥；POST chat 因 {} 空 body 校验返回 400 不入公开集）──
+  ['GET /api/assistant/status', 'AI 助手状态 —— 只回 enabled/ready/索引条数/模型名，不含 API Key'],
 ])
 
 // ── 枚举 /api/** 端点（从文件系统读，代码增删自动跟上）──
