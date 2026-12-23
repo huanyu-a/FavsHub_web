@@ -10,12 +10,17 @@
     <MobileOverlay />
     <MobileBottomNav />
     <GlobalSearch />
+    <!-- 右下角 AI 智能客服小窗（未配置向量模型 Key 时组件自隐藏；弹窗打开时同样隐藏） -->
+    <div v-show="!isAnyModalOpen">
+      <AiAssistantWidget />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import SiteAnnouncement from '~/components/common/SiteAnnouncement.vue'
 import GlobalSearch from '~/components/search/GlobalSearch.vue'
+import AiAssistantWidget from '~/components/common/AiAssistantWidget.vue'
 
 const { isGuest, isAdmin } = useAuth()
 const { initThemeWatchers } = useTheme()
