@@ -16,7 +16,7 @@
     </button>
 
     <!-- 展开态：对话面板 -->
-    <section v-else class="ai-panel" role="dialog" aria-label="AI 智能助手" @keydown.esc.stop="open = false">
+    <section v-else class="ai-panel" role="dialog" aria-label="AI 智能助手" @keydown.esc.stop="closePanel">
       <header class="ai-panel-header">
         <div class="ai-avatar" aria-hidden="true">
           <i class="ri-robot-2-fill"></i>
@@ -25,7 +25,7 @@
           <div class="ai-title">AI 智能助手</div>
           <div class="ai-subtitle">书签 · 提示词 · Token 渠道</div>
         </div>
-        <button type="button" class="ai-close" aria-label="收起" @click="open = false">
+        <button type="button" class="ai-close" aria-label="收起" @click="closePanel">
           <i class="ri-close-line"></i>
         </button>
       </header>
@@ -176,8 +176,53 @@ function scrollToBottom() {
   })
 }
 
+/**
+ * 面板打开时临时隐藏高层级悬浮件（BackToTop z-index 999999、#floating-actions 内公告/搜索 FAB）。
+ * 只改 visibility 不改 display：不干扰 Vue 对这些元素的 v-show，也不会触发外层 v-show="!isAnyModalOpen" 把自己隐藏。
+ */
+let hiddenEls: HTMLElement[] = []
+
+function setOverlayFabHidden(hidden: boolean) {
+  if (typeof document === 'undefined') return
+  if (hidden) {
+    const els = [
+      document.getElementById('back-to-top-container'),
+      document.getElementById('floating-actions'),
+    ].filter((e): e is HTMLElement => !!e)
+    for (const el of els) {
+      if (el.style.visibility !== 'hidden') {
+        el.style.visibility = 'hidden'
+        hiddenEls.push(el)
+      }
+    }
+  } else {
+    restoreOverlayFabs()
+  }
+}
+
+function restoreOverlayFabs() {
+  for (const el of hiddenEls) {
+    el.style.visibility = ''
+  }
+  hiddenEls = []
+}
+
+function closePanel() {
+  open.value = false
+  restoreOverlayFabs()
+}
+
+watch(open, (val) => {
+  setOverlayFabHidden(val)
+})
+
+onBeforeUnmount(() => {
+  restoreOverlayFabs()
+})
+
 function openPanel() {
   open.value = true
+  setOverlayFabHidden(true)
   scrollToBottom()
 }
 
@@ -246,7 +291,7 @@ onMounted(async () => {
 .ai-fab {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: 190px;
   z-index: 10060;
   display: inline-flex;
   align-items: center;
@@ -283,7 +328,7 @@ onMounted(async () => {
 .ai-panel {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: 24px;
   z-index: 10060;
   width: 400px;
   max-width: calc(100vw - 24px);
