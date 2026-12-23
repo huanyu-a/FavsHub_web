@@ -182,15 +182,21 @@ let hiddenEls: HTMLElement[] = []
 function setOverlayFabHidden(hidden: boolean) {
   if (typeof document === 'undefined') return
   if (hidden) {
-    const els = [
+    restoreOverlayFabs()
+    const containers = [
       document.getElementById('back-to-top-container'),
       document.getElementById('floating-actions'),
     ].filter((e): e is HTMLElement => !!e)
-    for (const el of els) {
-      if (el.style.visibility !== 'hidden') {
-        el.style.visibility = 'hidden'
-        hiddenEls.push(el)
-      }
+    const targets = new Set<HTMLElement>()
+    for (const c of containers) {
+      targets.add(c)
+      // 必须连同内部按钮一起设 important：#back-to-top.show 自带 visibility:visible，
+      // 子元素显式声明 visible 会覆盖父容器的继承 hidden（main-bundle.css 实测）。
+      c.querySelectorAll<HTMLElement>('*').forEach((child) => targets.add(child))
+    }
+    for (const el of targets) {
+      el.style.setProperty('visibility', 'hidden', 'important')
+      hiddenEls.push(el)
     }
   } else {
     restoreOverlayFabs()
@@ -199,7 +205,7 @@ function setOverlayFabHidden(hidden: boolean) {
 
 function restoreOverlayFabs() {
   for (const el of hiddenEls) {
-    el.style.visibility = ''
+    el.style.removeProperty('visibility')
   }
   hiddenEls = []
 }
