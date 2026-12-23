@@ -65,7 +65,7 @@ const requireFromRoot = () => createRequire(join(ROOT, 'package.json'))
 
 /**
  * 公开面白名单 —— 每一项都读过源码，理由写在后面。
- * 27 项，与实测一致；任何增删都必须同步改这里（套件会强制你面对它）。
+ * 28 项，与实测一致；任何增删都必须同步改这里（套件会强制你面对它）。
  */
 const PUBLIC_ALLOWED = new Map([
   // ── 站点内容展示（导航站的本来用途）──
