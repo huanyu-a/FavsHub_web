@@ -198,6 +198,7 @@ function applyPayload(d: any) {
   form.apiKeySource = d.apiKeySource || 'none'
   form.apiKeyMasked = d.apiKeyMasked || ''
   if (d.status) Object.assign(statusInfo, d.status)
+  statusInfo.effectiveEnabled = !!d.effectiveEnabled
 }
 
 async function refreshConfig() {
