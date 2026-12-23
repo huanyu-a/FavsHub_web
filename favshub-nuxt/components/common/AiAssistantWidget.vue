@@ -9,10 +9,7 @@
       aria-label="打开 AI 智能助手"
       @click="openPanel()"
     >
-      <span class="ai-fab-dot" aria-hidden="true">
-        <i class="ri-robot-2-fill"></i>
-      </span>
-      <span class="ai-fab-text">AI 智能助手</span>
+      <i class="ri-robot-2-fill" aria-hidden="true"></i>
     </button>
 
     <!-- 展开态：对话面板 -->
@@ -290,39 +287,32 @@ onMounted(async () => {
 
 .ai-fab {
   position: fixed;
-  right: 20px;
-  bottom: 190px;
+  right: 26px;
+  bottom: 184px;
   z-index: 10060;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 48px;
-  padding: 0 18px 0 8px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: none;
-  border-radius: 999px;
+  border-radius: 50%;
   background: linear-gradient(135deg, #0d6e56 0%, #12876b 100%);
   color: #fff;
-  font-size: 15px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(13, 110, 86, 0.32), 0 2px 6px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 4px 14px rgba(13, 110, 86, 0.28), 0 1px 4px rgba(0, 0, 0, 0.12);
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
 .ai-fab:hover {
   transform: translateY(-2px);
-  box-shadow: 0 12px 28px rgba(13, 110, 86, 0.38), 0 3px 8px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 8px 20px rgba(13, 110, 86, 0.36), 0 2px 6px rgba(0, 0, 0, 0.14);
 }
 
-.ai-fab-dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.2);
-  font-size: 18px;
+.ai-fab > i {
+  font-size: 22px;
+  line-height: 1;
 }
 
 .ai-panel {
@@ -632,15 +622,6 @@ onMounted(async () => {
     border-radius: 50%;
     justify-content: center;
     box-shadow: 0 4px 14px rgba(13, 110, 86, 0.28), 0 1px 4px rgba(0, 0, 0, 0.12);
-  }
-  .ai-fab-dot {
-    width: 44px;
-    height: 44px;
-    background: transparent;
-    font-size: 21px;
-  }
-  .ai-fab-text {
-    display: none;
   }
   /* 面板从底部弹出且停在底栏上方（底栏顶在 distBottom≈62），输入框不被遮挡 */
   .ai-panel {
